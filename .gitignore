@@ -1,0 +1,5 @@
+app/.theos/
+app/packages/
+app/artifacts/
+*.deb
+*.log

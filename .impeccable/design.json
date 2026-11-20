@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-19T17:58:07.829Z",
+  "title": "Design System: RetroYT",
+  "extensions": {
+    "colorMeta": {
+      "background": {
+        "role": "neutral",
+        "displayName": "Carbón"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Carbón elevado"
+      },
+      "text": {
+        "role": "text",
+        "displayName": "Marfil"
+      },
+      "muted": {
+        "role": "text",
+        "displayName": "Arena"
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Ámbar"
+      },
+      "danger": {
+        "role": "error",
+        "displayName": "Coral"
+      }
+    },
+    "breakpoints": [
+      {
+        "name": "two-columns",
+        "value": "540px"
+      },
+      {
+        "name": "three-columns",
+        "value": "880px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Acción de reintento",
+      "kind": "button",
+      "description": "La recuperación se mantiene junto al mensaje de error de búsqueda.",
+      "html": "<button class=\"retry\" type=\"button\">Volver a intentar</button>",
+      "css": ".retry { color:#F3BD69; background:#171715; font:600 17px system-ui; min-height:46px; padding:0 20px; border:0; } .retry:focus-visible { outline:2px solid #F3BD69; outline-offset:2px; }"
+    }
+  ],
+  "narrative": {
+    "overview": "La interfaz prioriza la búsqueda y el contenido del video. El fondo de carbón y el texto cálido crean continuidad con el reproductor. Las miniaturas son la imagen principal donde hay resultados.",
+    "keyCharacteristics": [
+      "Búsqueda desde la primera vista",
+      "Cola ordenable",
+      "Reproducción adaptada a la orientación"
+    ]
+  }
+}
