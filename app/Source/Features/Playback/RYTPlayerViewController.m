@@ -1,6 +1,13 @@
 #import "RYTPlayerViewController.h"
 #import "RYTPlaybackCells.h"
 #import "RYTDescriptionViewController.h"
+#import "RYTCommentsViewController.h"
+#import "RYTYouTubeAccountViewController.h"
+#import "RYTYouTubeAuth.h"
+#import "RYTYouTubeData.h"
+#import "RYTLocalTV.h"
+#import "RYTTVPickerViewController.h"
+#import "RYTInnerTubeClient.h"
 #import "RYTSavedVideoCell.h"
 #import "RYTAPI.h"
 #import "RYTLibraryStore.h"
@@ -21,12 +28,25 @@
 @property (strong) MPVolumeView *airPlayButton;
 @property (strong) UIButton *captionsButton;
 @property (strong) UIButton *qualityButton;
+@property (strong) UIButton *tvButton;
 @property (copy) NSArray *availableQualities;
 @property (copy) NSString *playerDisplayTitle;
 @property (strong) MPMediaItemArtwork *nowPlayingArtwork;
 @property (strong) NSURLSessionDataTask *artworkTask;
 @property (assign) BOOL playingStarted;
 @property (assign) BOOL playbackSessionActive;
+@property (strong) AVMediaSelectionGroup *captionsGroup;
+@property (weak) UIAlertController *captionsMenu;
+@property (assign) BOOL captionsLoaded;
+@property (assign) BOOL ratingBusy;
+@property (assign) BOOL tvCommandPending;
+@property (assign) BOOL streamIsHLS;
+@property (strong) NSURL *streamURL;
+@property (copy) NSString *streamUserAgent;
+@property (weak) UIAlertController *qualityMenu;
+@property (assign) BOOL loadingQualities;
+@property (assign) BOOL attemptedQualities;
+@property (assign) BOOL changedQuality;
 @property (assign) BOOL receivingRemoteEvents;
 @property (strong) id playCommandToken;
 @property (strong) id pauseCommandToken;
@@ -117,8 +137,34 @@
     self.boxHeader = @"";
     self.descriptionText = @"";
     self.availableQualities = @[];
+    NSNotificationCenter *notifications = [NSNotificationCenter defaultCenter];
+    [notifications addObserver:self selector:@selector(enterBackground)
+                          name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [notifications addObserver:self selector:@selector(enterForeground)
+                          name:UIApplicationWillEnterForegroundNotification object:nil];
 
     [self resolveAndPlay];
+}
+
+- (void)enterBackground {
+    if (!self.view.window && !self.playbackSessionActive) return;
+    [self savePosition];
+    if ([RYTLibraryStore continuesInBackground]) {
+        self.playerVC.player = nil;
+    } else {
+        [self stopPlaybackAndReleaseAudio];
+    }
+}
+
+- (void)enterForeground {
+    if (self.playerVC && !self.playerVC.player) self.playerVC.player = self.avPlayer;
+    if (!self.view.window || self.navigationController.topViewController != self) return;
+    if (self.resumeResolutionOnReturn) [self resolveAndPlay];
+    else if (self.avPlayer && !self.playbackSessionActive &&
+             self.avPlayer.currentItem.status != AVPlayerItemStatusFailed) {
+        [self activateAudioSession];
+        [self updateNowPlaying];
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -203,10 +249,11 @@
     self.retryButton.frame = CGRectMake(MAX(0, (playerW - 180) / 2), videoH / 2 + 40, MIN(180, playerW), 44);
     if (self.playerVC) self.playerVC.view.frame = CGRectMake(0, 0, playerW, videoH);
     self.playerGestureSurface.frame = CGRectMake(0, 0, playerW, videoH);
-    self.playerOptionsBar.frame = CGRectMake(MAX(0, playerW - 190), 8, 182, 44);
+    self.playerOptionsBar.frame = CGRectMake(MAX(0, playerW - 220), 8, 212, 44);
     self.airPlayButton.frame = CGRectMake(0, 0, 44, 44);
     self.captionsButton.frame = CGRectMake(44, 0, 44, 44);
-    self.qualityButton.frame = CGRectMake(88, 0, 94, 44);
+    self.qualityButton.frame = CGRectMake(88, 0, 76, 44);
+    self.tvButton.frame = CGRectMake(164, 0, 48, 44);
     if (landscapeTablet) {
         self.table.frame = CGRectMake(playerW, 0, size.width - playerW, size.height);
     } else {
@@ -245,6 +292,10 @@
 
 - (void)resolveAndPlay {
     [self releasePlayer];
+    self.streamURL = nil;
+    self.attemptedQualities = NO;
+    self.loadingQualities = NO;
+    self.changedQuality = NO;
     self.resolving = YES;
     self.resumeResolutionOnReturn = NO;
     NSUInteger generation = ++self.resolutionGeneration;
@@ -278,7 +329,10 @@
         self.availableQualities = [meta[@"qualities"] isKindOfClass:[NSArray class]] ? meta[@"qualities"] : @[];
         if ([RYTLibraryStore queueContainsVideoID:self.videoId]) [RYTLibraryStore refreshQueueVideo:[self currentVideo]];
         [self.table reloadData];
-        [self playURL:[NSURL URLWithString:RYTString(meta[@"hls"])]];
+        self.streamIsHLS = ![meta[@"streamType"] isEqualToString:@"progressive-mp4"];
+        self.streamURL = [NSURL URLWithString:RYTString(meta[@"hls"])];
+        self.streamUserAgent = RYTString(meta[@"streamUserAgent"]);
+        [self playURL:self.streamURL];
     }];
 }
 
@@ -420,7 +474,8 @@
     [player addObserver:self forKeyPath:@"rate" options:NSKeyValueObservingOptionNew context:NULL];
 
     self.playerVC = [AVPlayerViewController new];
-    self.playerVC.player = player;
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateBackground)
+        self.playerVC.player = player;
     self.playerVC.showsPlaybackControls = YES;
     CGFloat w = self.view.bounds.size.width;
     self.playerVC.view.frame = CGRectMake(0, 0, w, w * 9.0 / 16.0);
@@ -467,7 +522,15 @@
     [self.qualityButton addTarget:self action:@selector(showPlayerOptions)
                  forControlEvents:UIControlEventTouchUpInside];
     [self.playerOptionsBar addSubview:self.qualityButton];
+    self.tvButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.tvButton setTitle:@"TV" forState:UIControlStateNormal];
+    self.tvButton.tintColor = [UIColor whiteColor];
+    self.tvButton.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    self.tvButton.accessibilityLabel = @"Enviar a un televisor";
+    [self.tvButton addTarget:self action:@selector(showTV) forControlEvents:UIControlEventTouchUpInside];
+    [self.playerOptionsBar addSubview:self.tvButton];
     [self.view addSubview:self.playerOptionsBar];
+    [self loadCaptionsForItem:player.currentItem];
     [self.view setNeedsLayout];
     [self updatePlayerStatus];
 }
@@ -496,13 +559,26 @@
     item.preferredPeakBitRate = bitrate > 0 ? bitrate * 1.2 + 150000 : 0;
 }
 
-- (void)showPlayerOptions {
-    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Calidad"
-        message:@"La reproducción automática ajusta la calidad según la conexión."
-        preferredStyle:UIAlertControllerStyleActionSheet];
+- (void)loadMediaQualities {
+    if (!self.streamIsHLS || self.attemptedQualities || !self.streamURL) return;
+    self.attemptedQualities = YES;
+    self.loadingQualities = YES;
+    AVPlayerItem *item = self.avPlayer.currentItem;
     __weak typeof(self) weakSelf = self;
-    [menu addAction:[UIAlertAction actionWithTitle:@"Automática" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *a) { weakSelf.avPlayer.currentItem.preferredPeakBitRate = 0; }]];
+    [RYTInnerTubeClient qualitiesForManifest:self.streamURL userAgent:self.streamUserAgent completion:^(NSArray *qualities) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || item != self.avPlayer.currentItem) return;
+        self.loadingQualities = NO;
+        self.attemptedQualities = qualities != nil;
+        self.availableQualities = qualities ?: @[];
+        if (!self.changedQuality) [self applyDefaultQualityToCurrentItem];
+        if (self.qualityMenu) [self populateQualityMenu:self.qualityMenu];
+    }];
+}
+
+- (void)populateQualityMenu:(UIAlertController *)menu {
+    menu.message = self.availableQualities.count ? nil : @"Por ahora solo está disponible la calidad automática.";
+    __weak typeof(self) weakSelf = self;
     for (NSDictionary *quality in self.availableQualities) {
         NSInteger height = [quality[@"height"] integerValue];
         double bitrate = [quality[@"bandwidth"] doubleValue];
@@ -511,49 +587,79 @@
         [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             // La cifra del API es solo el video; la variante HLS suma audio y
             // overhead. Dejar margen evita que AVPlayer baje a la variante anterior.
+            weakSelf.changedQuality = YES;
             weakSelf.avPlayer.currentItem.preferredPeakBitRate = bitrate * 1.2 + 150000;
         }]];
     }
+}
+
+- (void)showPlayerOptions {
+    if (self.presentedViewController) return;
+    [self loadMediaQualities];
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Calidad"
+        message:self.loadingQualities ? @"Cargando calidades…" : nil
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    self.qualityMenu = menu;
+    __weak typeof(self) weakSelf = self;
+    [menu addAction:[UIAlertAction actionWithTitle:@"Automática" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) {
+            weakSelf.changedQuality = YES;
+            weakSelf.avPlayer.currentItem.preferredPeakBitRate = 0;
+        }]];
+    if (!self.loadingQualities) [self populateQualityMenu:menu];
     [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
     UIPopoverPresentationController *pop = menu.popoverPresentationController;
     if (pop) { pop.sourceView = self.qualityButton; pop.sourceRect = self.qualityButton.bounds; }
     [self presentViewController:menu animated:YES completion:nil];
 }
 
-- (AVMediaSelectionGroup *)captionSelectionGroup {
-    return [self.avPlayer.currentItem.asset mediaSelectionGroupForMediaCharacteristic:AVMediaCharacteristicLegible];
+- (void)loadCaptionsForItem:(AVPlayerItem *)item {
+    self.captionsLoaded = NO;
+    self.captionsGroup = nil;
+    AVAsset *asset = item.asset;
+    NSString *key = @"availableMediaCharacteristicsWithMediaSelectionOptions";
+    __weak typeof(self) weakSelf = self;
+    [asset loadValuesAsynchronouslyForKeys:@[key] completionHandler:^{
+        AVMediaSelectionGroup *group = nil;
+        if ([asset statusOfValueForKey:key error:nil] == AVKeyValueStatusLoaded)
+            group = [asset mediaSelectionGroupForMediaCharacteristic:AVMediaCharacteristicLegible];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self || item != self.avPlayer.currentItem) return;
+            self.captionsLoaded = YES;
+            self.captionsGroup = group;
+            if (self.captionsMenu) [self populateCaptionsMenu:self.captionsMenu];
+        });
+    }];
+}
+
+- (void)populateCaptionsMenu:(UIAlertController *)menu {
+    AVMediaSelectionGroup *group = self.captionsGroup;
+    menu.message = group.options.count ? nil : @"No hay pistas de subtítulos disponibles.";
+    if (!group.options.count) return;
+    __weak AVPlayerItem *item = self.avPlayer.currentItem;
+    if (group.allowsEmptySelection) {
+        [menu addAction:[UIAlertAction actionWithTitle:@"Desactivados" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) { [item selectMediaOption:nil inMediaSelectionGroup:group]; }]];
+    }
+    for (AVMediaSelectionOption *option in group.options) {
+        [menu addAction:[UIAlertAction actionWithTitle:option.displayName ?: @"Subtítulos"
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                [item selectMediaOption:option inMediaSelectionGroup:group];
+            }]];
+    }
 }
 
 - (void)showCaptionsOptions {
-    __weak typeof(self) weakSelf = self;
-    AVAsset *asset = self.avPlayer.currentItem.asset;
-    [asset loadValuesAsynchronouslyForKeys:@[@"availableMediaCharacteristicsWithMediaSelectionOptions"] completionHandler:^{
-        AVMediaSelectionGroup *group = [asset mediaSelectionGroupForMediaCharacteristic:AVMediaCharacteristicLegible];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self || asset != self.avPlayer.currentItem.asset || !self.view.window) return;
-            UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Subtítulos"
-                message:group.options.count ? nil : @"Este video no ofrece pistas de subtítulos."
-                preferredStyle:UIAlertControllerStyleActionSheet];
-            if (group.options.count) {
-                [menu addAction:[UIAlertAction actionWithTitle:@"Desactivados" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                    AVMediaSelectionGroup *g = [self captionSelectionGroup];
-                    [self.avPlayer.currentItem selectMediaOption:nil inMediaSelectionGroup:g];
-                }]];
-                for (AVMediaSelectionOption *option in group.options) {
-                    NSString *name = option.displayName ?: @"Subtítulos";
-                    [menu addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                        AVMediaSelectionGroup *g = [self captionSelectionGroup];
-                        [self.avPlayer.currentItem selectMediaOption:option inMediaSelectionGroup:g];
-                    }]];
-                }
-            }
-            [menu addAction:[UIAlertAction actionWithTitle:@"Cerrar" style:UIAlertActionStyleCancel handler:nil]];
-            UIPopoverPresentationController *pop = menu.popoverPresentationController;
-            if (pop) { pop.sourceView = self.captionsButton; pop.sourceRect = self.captionsButton.bounds; }
-            [self presentViewController:menu animated:YES completion:nil];
-        });
-    }];
+    if (self.presentedViewController) return;
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Subtítulos"
+        message:self.captionsLoaded ? nil : @"Cargando pistas…" preferredStyle:UIAlertControllerStyleActionSheet];
+    self.captionsMenu = menu;
+    if (self.captionsLoaded) [self populateCaptionsMenu:menu];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Cerrar" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = self.captionsButton;
+    menu.popoverPresentationController.sourceRect = self.captionsButton.bounds;
+    [self presentViewController:menu animated:YES completion:nil];
 }
 
 - (void)seekByGesture:(UITapGestureRecognizer *)tap {
@@ -606,6 +712,7 @@
     [RYTLibraryStore addToHistory:[self currentVideo]];
     [self.avPlayer play];
     [self updateNowPlaying];
+    [self loadMediaQualities];
     [self loadNowPlayingArtwork];
     [self loadRelatedAfterPlaybackStarts];
 }
@@ -630,6 +737,157 @@
     [self presentViewController:nav animated:YES completion:nil];
 }
 
+- (void)showTVNotice:(NSString *)message {
+    if (!self.view.window || self.presentedViewController) return;
+    UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"RetroYT TV"
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [notice addAction:[UIAlertAction actionWithTitle:@"Aceptar" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:notice animated:YES completion:nil];
+}
+
+- (void)sendTVAction:(NSString *)action {
+    if (self.tvCommandPending) return;
+    NSMutableDictionary *command = [@{@"action": action} mutableCopy];
+    BOOL sendsVideo = [action isEqualToString:@"load"];
+    if (sendsVideo) {
+        if (!self.streamURL.absoluteString.length) {
+            [self showTVNotice:@"Espera a que el video esté listo para enviarlo."];
+            return;
+        }
+        double position = self.avPlayer ? CMTimeGetSeconds(self.avPlayer.currentTime) : 0;
+        command[@"positionMs"] = @(isfinite(position) && position > 0 ? (long long)(position * 1000) : 0);
+        command[@"url"] = self.streamURL.absoluteString;
+        command[@"hls"] = @(self.streamIsHLS);
+    }
+    self.tvCommandPending = YES;
+    __weak typeof(self) weakSelf = self;
+    [[RYTLocalTV sharedTV] sendCommand:command completion:^(NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        self.tvCommandPending = NO;
+        if (error) [self showTVNotice:error.localizedDescription];
+        else if (sendsVideo) {
+            [self.avPlayer pause];
+            [self showTVNotice:@"Video enviado. La TV está cargando la reproducción."];
+        }
+    }];
+}
+
+- (void)showTVPairingForName:(NSString *)name address:(NSString *)address fingerprint:(NSString *)fingerprint {
+    NSString *instruction = [NSString stringWithFormat:
+        @"Comprueba que la huella coincida con la TV e introduce el código de su pantalla.\n\n%@\n%@",
+        [fingerprint substringToIndex:16], [fingerprint substringFromIndex:16]];
+    UIAlertController *pairing = [UIAlertController alertControllerWithTitle:name
+        message:instruction
+        preferredStyle:UIAlertControllerStyleAlert];
+    [pairing addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Código de la TV";
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.secureTextEntry = YES;
+    }];
+    [pairing addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *form = pairing;
+    __weak typeof(self) weakSelf = self;
+    [pairing addAction:[UIAlertAction actionWithTitle:@"Enviar video" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *selection) {
+            if (![[RYTLocalTV sharedTV] pairWithAddress:address fingerprint:fingerprint code:form.textFields.firstObject.text]) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf showTVNotice:@"El código de la TV debe tener ocho dígitos."]; });
+                return;
+            }
+            [weakSelf sendTVAction:@"load"];
+        }]];
+    [self presentViewController:pairing animated:YES completion:nil];
+}
+
+- (void)showTVPicker {
+    RYTTVPickerViewController *picker = [RYTTVPickerViewController new];
+    __weak typeof(self) weakSelf = self;
+    picker.onSelectTV = ^(NSString *name, NSString *address, NSString *fingerprint) {
+        [weakSelf showTVPairingForName:name address:address fingerprint:fingerprint];
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
+    nav.modalPresentationStyle = UIModalPresentationFormSheet;
+    nav.navigationBar.barStyle = UIBarStyleBlack;
+    nav.navigationBar.barTintColor = RYTBackground();
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)showTV {
+    if (self.tvCommandPending || self.presentedViewController) return;
+    if (![[RYTLocalTV sharedTV] isPaired]) { [self showTVPicker]; return; }
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"RetroYT TV"
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
+    NSArray *titles = @[@"Enviar este video", @"Pausar en la TV", @"Continuar en la TV", @"Detener en la TV"];
+    NSArray *actions = @[@"load", @"pause", @"play", @"stop"];
+    __weak typeof(self) weakSelf = self;
+    for (NSUInteger index = 0; index < titles.count; index++) {
+        NSString *command = actions[index];
+        [menu addAction:[UIAlertAction actionWithTitle:titles[index] style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *selection) { [weakSelf sendTVAction:command]; }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:@"Buscar televisores" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *selection) { [weakSelf showTVPicker]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)showAccountRequirement:(NSString *)action {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:action
+        message:@"Conecta tu cuenta de YouTube para usar esta opción." preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Ir a la cuenta" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *selection) {
+            [weakSelf.navigationController pushViewController:[RYTYouTubeAccountViewController new] animated:YES];
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showComments {
+    if (![[RYTYouTubeAuth sharedAuth] isSignedIn]) {
+        [self showAccountRequirement:@"Comentarios"];
+        return;
+    }
+    [self.navigationController pushViewController:[[RYTCommentsViewController alloc] initWithVideoID:self.videoId]
+                                          animated:YES];
+}
+
+- (void)showRatingMessage:(NSString *)message {
+    if (!self.view.window || self.presentedViewController || self.navigationController.topViewController != self) return;
+    UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"Me gusta" message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [notice addAction:[UIAlertAction actionWithTitle:@"Aceptar" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:notice animated:YES completion:nil];
+}
+
+- (void)showRating {
+    if (![[RYTYouTubeAuth sharedAuth] isSignedIn]) {
+        [self showAccountRequirement:@"Me gusta"];
+        return;
+    }
+    if (self.ratingBusy) return;
+    self.ratingBusy = YES;
+    __weak typeof(self) weakSelf = self;
+    [RYTYouTubeData ratingForVideo:self.videoId completion:^(BOOL liked, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        self.ratingBusy = NO;
+        if (!self.view.window || self.presentedViewController || self.navigationController.topViewController != self) return;
+        if (error) { [self showRatingMessage:error.localizedDescription]; return; }
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Me gusta"
+            message:liked ? @"Ya marcaste este video." : nil preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:liked ? @"Quitar Me gusta" : @"Marcar Me gusta"
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *selection) {
+                self.ratingBusy = YES;
+                [RYTYouTubeData rateVideo:self.videoId liked:!liked completion:^(NSError *failure) {
+                    self.ratingBusy = NO;
+                    [self showRatingMessage:failure ? failure.localizedDescription :
+                        (liked ? @"Se quitó Me gusta." : @"Video marcado con Me gusta.")];
+                }];
+            }]];
+        [self presentViewController:alert animated:YES completion:nil];
+    }];
+}
+
 - (void)releasePlayer {
     AVPlayer *player = self.avPlayer;
     if (!player) return;
@@ -651,6 +909,7 @@
 }
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self stopPlaybackAndReleaseAudio];
     [self releasePlayer];
 }
@@ -665,7 +924,11 @@
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return self.related.count ? 2 : 1; }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? (self.descriptionText.length ? 2 : 1) : self.related.count;
+    return section == 0 ? (self.descriptionText.length ? 4 : 3) : self.related.count;
+}
+
+- (BOOL)isDescriptionRow:(NSIndexPath *)indexPath {
+    return indexPath.section == 0 && indexPath.row == 1 && self.descriptionText.length > 0;
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
@@ -681,7 +944,8 @@
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == 0 && indexPath.row == 1) return [RYTDescCell rowHeight];
+    if ([self isDescriptionRow:indexPath]) return [RYTDescCell rowHeight];
+    if (indexPath.section == 0 && indexPath.row > 0) return 50;
     CGFloat text = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline].lineHeight;
     CGFloat meta = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote].lineHeight;
     return indexPath.section == 0 ? MAX(100, ceil(3 * text + meta + 24)) : MAX(88, ceil(2 * text + meta + 22));
@@ -694,10 +958,18 @@
         cell.metaLabel.text = self.metaLine;
         return cell;
     }
-    if (indexPath.section == 0) {
+    if ([self isDescriptionRow:indexPath]) {
         RYTDescCell *cell = [table dequeueReusableCellWithIdentifier:@"d" forIndexPath:indexPath];
         cell.headerLabel.text = self.boxHeader;
         cell.descLabel.text = self.descriptionText;
+        return cell;
+    }
+    if (indexPath.section == 0) {
+        UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"Action"];
+        if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"Action"];
+        RYTStyleCell(cell);
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.textLabel.text = indexPath.row == (self.descriptionText.length ? 2 : 1) ? @"Me gusta" : @"Comentarios";
         return cell;
     }
     RYTSavedVideoCell *cell = [table dequeueReusableCellWithIdentifier:@"r" forIndexPath:indexPath];
@@ -709,7 +981,9 @@
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [table deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0) {
-        if (indexPath.row == 1) [self showDescription];
+        if ([self isDescriptionRow:indexPath]) [self showDescription];
+        else if (indexPath.row == (self.descriptionText.length ? 2 : 1)) [self showRating];
+        else if (indexPath.row > 0) [self showComments];
     } else {
         [self stopPlayback];
         [self.navigationController pushViewController:[RYTPlayerViewController playerForVideo:self.related[indexPath.row]]

@@ -43,6 +43,14 @@ NSString *RYTVideoIDFromURL(NSURL *url) {
     if (!(retro || (web && (youtube || share)))) return nil;
 
     NSString *candidate = nil;
+    if (retro && [host isEqualToString:@"open"]) {
+        for (NSURLQueryItem *item in parts.queryItems) {
+            if (![item.name isEqualToString:@"url"]) continue;
+            NSURL *target = [NSURL URLWithString:item.value ?: @""];
+            if ([@[@"https", @"http"] containsObject:target.scheme.lowercaseString]) return RYTVideoIDFromURL(target);
+        }
+        return nil;
+    }
     if (retro || (youtube && [parts.path isEqualToString:@"/watch"])) {
         for (NSURLQueryItem *item in parts.queryItems) {
             if ([item.name isEqualToString:@"v"]) { candidate = item.value; break; }

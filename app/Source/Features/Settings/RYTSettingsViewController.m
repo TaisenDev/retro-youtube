@@ -27,7 +27,7 @@ typedef NS_ENUM(NSUInteger, RYTSettingsSection) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 4; }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return [@[@1, @2, @4, @1][section] integerValue];
+    return [@[@1, @3, @4, @1][section] integerValue];
 }
 
 - (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
@@ -75,10 +75,14 @@ typedef NS_ENUM(NSUInteger, RYTSettingsSection) {
                 cell.textLabel.text = @"Calidad predeterminada";
                 NSUInteger selection = [[self qualityValues] indexOfObject:[RYTLibraryStore defaultQuality]];
                 cell.detailTextLabel.text = [self qualityTitles][selection == NSNotFound ? 0 : selection];
-            } else {
+            } else if (indexPath.row == 1) {
                 cell.textLabel.text = @"Reanudar videos";
                 cell.detailTextLabel.text = @"Retoma desde la última posición guardada";
                 cell.accessoryView = [self toggle:[RYTLibraryStore resumesPlayback] action:@selector(resumeChanged:)];
+            } else {
+                cell.textLabel.text = @"Reproducción en segundo plano";
+                cell.detailTextLabel.text = @"Sigue escuchando al salir o bloquear el iPad";
+                cell.accessoryView = [self toggle:[RYTLibraryStore continuesInBackground] action:@selector(backgroundChanged:)];
             }
             break;
         case RYTSettingsPrivacy:
@@ -111,6 +115,7 @@ typedef NS_ENUM(NSUInteger, RYTSettingsSection) {
 }
 
 - (void)resumeChanged:(UISwitch *)sender { [RYTLibraryStore setResumesPlayback:sender.on]; }
+- (void)backgroundChanged:(UISwitch *)sender { [RYTLibraryStore setContinuesInBackground:sender.on]; }
 - (void)historyChanged:(UISwitch *)sender { [RYTLibraryStore setSavesHistory:sender.on]; }
 
 - (void)showOptions:(NSArray *)titles selection:(NSUInteger)selection title:(NSString *)title message:(NSString *)message

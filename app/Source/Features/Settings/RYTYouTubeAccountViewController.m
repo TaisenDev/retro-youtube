@@ -65,6 +65,8 @@
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuse];
     cell.backgroundColor = RYTSurface();
     cell.textLabel.textColor = [UIColor whiteColor];
+    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    cell.textLabel.textAlignment = NSTextAlignmentNatural;
     cell.detailTextLabel.textColor = RYTMuted();
     cell.textLabel.numberOfLines = 0;
     cell.detailTextLabel.numberOfLines = 0;
@@ -75,7 +77,7 @@
     if (indexPath.section == 0 && indexPath.row == 0) {
         BOOL signedIn = [[RYTYouTubeAuth sharedAuth] isSignedIn];
         cell.textLabel.text = signedIn ? @"Conectado a YouTube" : @"Sin sesión";
-        cell.detailTextLabel.text = signedIn ? @"RetroYT puede pedir tu portada personalizada." : @"Conecta tu cuenta para cargar la portada personalizada.";
+        cell.detailTextLabel.text = signedIn ? @"RetroYT puede consultar tus suscripciones y Me gusta." : @"Conecta tu cuenta para ver tus suscripciones y marcar Me gusta.";
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (indexPath.section == 0) {
         cell.textLabel.text = self.signInPending ? @"Cancelar inicio de sesión" :
@@ -95,8 +97,8 @@
         cell.detailTextLabel.text = self.statusMessage ?: self.verificationURL;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
-        cell.textLabel.text = @"Acceso experimental";
-        cell.detailTextLabel.text = @"InnerTube no es una API oficial y puede cambiar.";
+        cell.textLabel.text = @"Autorización de Google";
+        cell.detailTextLabel.text = @"Usa un cliente OAuth propio con YouTube Data API habilitada.";
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
     return cell;
@@ -111,8 +113,18 @@
 
 - (void)beginSignIn {
     UIAlertController *consentInfo = [UIAlertController alertControllerWithTitle:@"Conectar con YouTube"
-        message:@"Usa el acceso experimental de YouTube TV; Google puede mostrar ese nombre. Tu contraseña se introduce solo en Google y la sesión se guarda en este iPad."
+        message:@"Introduce el ID y el secreto del cliente OAuth de tipo TV o dispositivos de entrada limitada. La contraseña de Google se introduce únicamente en la página de Google."
         preferredStyle:UIAlertControllerStyleAlert];
+    [consentInfo addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"ID de cliente";
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    [consentInfo addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Secreto del cliente";
+        field.secureTextEntry = YES;
+    }];
+    __weak UIAlertController *weakConsent = consentInfo;
     [consentInfo addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
     [consentInfo addAction:[UIAlertAction actionWithTitle:@"Continuar" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -122,7 +134,11 @@
         strongSelf.signInPending = YES;
         strongSelf.statusMessage = @"Solicitando código a Google…";
         [strongSelf.tableView reloadData];
-        [[RYTYouTubeAuth sharedAuth] beginSignInWithCode:^(NSString *userCode, NSString *verificationURL, NSTimeInterval expiresIn, NSError *error) {
+        UIAlertController *form = weakConsent;
+        NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+        NSString *clientID = [form.textFields.firstObject.text stringByTrimmingCharactersInSet:whitespace];
+        NSString *secret = [form.textFields.lastObject.text stringByTrimmingCharactersInSet:whitespace];
+        [[RYTYouTubeAuth sharedAuth] beginSignInWithClientID:clientID secret:secret code:^(NSString *userCode, NSString *verificationURL, NSTimeInterval expiresIn, NSError *error) {
             RYTYouTubeAccountViewController *controller = weakSelf;
             if (!controller) return;
             if (error) { controller.working = NO; controller.signInPending = NO; [controller.tableView reloadData]; [controller showMessage:error.localizedDescription]; return; }
@@ -144,7 +160,7 @@
             controller.statusMessage = @"Sesión protegida en el llavero.";
             [controller.tableView reloadData];
             [[NSNotificationCenter defaultCenter] postNotificationName:RYTYouTubeAccountDidChangeNotification object:nil];
-            [controller showMessage:@"Cuenta conectada. RetroYT ya puede solicitar tu portada personalizada directamente a YouTube."];
+            [controller showMessage:@"Cuenta conectada. Ya puedes ver tus suscripciones y marcar videos con Me gusta."];
         }];
     }]];
     [self presentViewController:consentInfo animated:YES completion:nil];

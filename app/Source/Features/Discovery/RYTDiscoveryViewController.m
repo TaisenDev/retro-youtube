@@ -9,17 +9,48 @@
 #import "RYTVideoFormat.h"
 
 typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
-    RYTDiscoveryStart, RYTDiscoverySearch, RYTDiscoverySuggestions, RYTDiscoveryChannel
+    RYTDiscoveryStart, RYTDiscoverySearch, RYTDiscoveryChannel
 };
 
+static UITextField *RYTSearchField(UIView *view) {
+    if ([view isKindOfClass:[UITextField class]]) return (UITextField *)view;
+    for (UIView *child in view.subviews) {
+        UITextField *field = RYTSearchField(child);
+        if (field) return field;
+    }
+    return nil;
+}
+
+@interface RYTSearchBar : UISearchBar
+@property (nonatomic) BOOL large;
+@end
+
+@implementation RYTSearchBar
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UITextField *field = RYTSearchField(self);
+    UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    if (field) field.font = self.large ? [UIFont systemFontOfSize:body.pointSize + 4] : body;
+    if (field && self.large) {
+        CGRect frame = field.frame;
+        frame.origin.y = floor(CGRectGetMidY(frame) - 24);
+        frame.size.height = 48;
+        field.frame = frame;
+    }
+}
+@end
+
 @interface RYTDiscoveryViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UISearchBarDelegate>
-@property (nonatomic, strong) UISearchBar *searchBar;
+@property (nonatomic, strong) RYTSearchBar *searchBar;
 @property (nonatomic, strong) UISegmentedControl *filters;
 @property (nonatomic, strong) UICollectionView *collection;
 @property (nonatomic, strong) UILabel *heading;
 @property (nonatomic, strong) UILabel *summary;
-@property (nonatomic, strong) UIButton *suggestions;
 @property (nonatomic, strong) UIButton *more;
+@property (nonatomic, strong) UIButton *resume;
+@property (nonatomic, strong) UIRefreshControl *refresh;
+@property (nonatomic, strong) RYTVideo *resumeVideo;
+@property (nonatomic) CGFloat lastLayoutWidth;
 @property (nonatomic, strong) RYTContentStateView *state;
 @property (nonatomic, copy) NSArray<RYTVideo *> *videos;
 @property (nonatomic, copy) NSString *query;
@@ -50,9 +81,10 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
     [self.view addSubview:self.heading];
 
     if (!channel) {
-        self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectZero];
+        self.searchBar = [[RYTSearchBar alloc] initWithFrame:CGRectZero];
         self.searchBar.barStyle = UIBarStyleBlack;
-        self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
+        self.searchBar.searchBarStyle = UISearchBarStyleProminent;
+        self.searchBar.backgroundImage = [UIImage new];
         self.searchBar.tintColor = RYTAccent();
         self.searchBar.placeholder = @"Video, canal o enlace de YouTube";
         self.searchBar.accessibilityLabel = @"Buscar videos";
@@ -62,20 +94,27 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
         self.searchBar.autocorrectionType = UITextAutocorrectionTypeNo;
         [self.view addSubview:self.searchBar];
 
-        self.suggestions = [UIButton buttonWithType:UIButtonTypeSystem];
-        [self.suggestions setTitle:@"Explorar" forState:UIControlStateNormal];
-        self.suggestions.tintColor = RYTAccent();
-        [self.suggestions addTarget:self action:@selector(showExploreMenu) forControlEvents:UIControlEventTouchUpInside];
-        [self.view addSubview:self.suggestions];
-
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Recientes"
                   style:UIBarButtonItemStylePlain target:self action:@selector(openRecentSearches)];
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Explorar"
+                  style:UIBarButtonItemStylePlain target:self action:@selector(showExploreMenu)];
 
         self.filters = [[UISegmentedControl alloc] initWithItems:@[@"Todo", @"Videos", @"Canales"]];
         self.filters.tintColor = RYTAccent();
         self.filters.selectedSegmentIndex = 0;
         [self.filters addTarget:self action:@selector(filterChanged) forControlEvents:UIControlEventValueChanged];
         [self.view addSubview:self.filters];
+
+        self.resume = [UIButton buttonWithType:UIButtonTypeSystem];
+        self.resume.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        self.resume.contentEdgeInsets = UIEdgeInsetsMake(0, 16, 0, 16);
+        self.resume.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        self.resume.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        self.resume.tintColor = RYTAccent();
+        self.resume.backgroundColor = RYTSurface();
+        self.resume.layer.cornerRadius = 8;
+        [self.resume addTarget:self action:@selector(resumeLastVideo) forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:self.resume];
     }
 
     self.summary = [UILabel new];
@@ -91,8 +130,15 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
     self.collection.dataSource = self;
     self.collection.delegate = self;
     self.collection.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    self.collection.alwaysBounceVertical = YES;
     [self.collection registerClass:[RYTVideoTile class] forCellWithReuseIdentifier:@"Video"];
     [self.view addSubview:self.collection];
+    if (!channel) {
+        self.refresh = [UIRefreshControl new];
+        self.refresh.tintColor = RYTAccent();
+        [self.refresh addTarget:self action:@selector(refreshHome) forControlEvents:UIControlEventValueChanged];
+        [self.collection addSubview:self.refresh];
+    }
 
     self.more = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.more setTitle:@"Ver más resultados" forState:UIControlStateNormal];
@@ -110,7 +156,27 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self.collection reloadData];
+    [self updateResumeVideo];
+    for (RYTVideoTile *tile in self.collection.visibleCells) [tile updateQueueButton];
+}
+
+- (void)resumeLastVideo {
+    if (self.resumeVideo) [self openVideo:self.resumeVideo];
+}
+
+- (void)refreshHome {
+    if (self.feed == RYTDiscoveryStart && [[RYTYouTubeAuth sharedAuth] isSignedIn]) {
+        if (!self.loading) [self requestPage:1];
+    } else [self.refresh endRefreshing];
+}
+
+- (void)updateResumeVideo {
+    BOOL home = self.feed == RYTDiscoveryStart && [[RYTYouTubeAuth sharedAuth] isSignedIn];
+    self.resumeVideo = home ? [RYTLibraryStore inProgress].firstObject : nil;
+    self.resume.hidden = !self.resumeVideo;
+    [self.resume setTitle:(self.resumeVideo ? [@"Continuar · " stringByAppendingString:self.resumeVideo.title ?: @"Video"] : nil)
+                 forState:UIControlStateNormal];
+    [self.view setNeedsLayout];
 }
 
 - (void)viewWillLayoutSubviews {
@@ -118,32 +184,48 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
     CGSize size = self.view.bounds.size;
     CGFloat inset = size.width >= 600 ? 28 : 16;
     CGFloat width = MAX(0, size.width - inset * 2);
-    self.heading.frame = CGRectMake(inset, 12, width, 42);
-    CGFloat top = 62;
+    BOOL guestHome = self.feed == RYTDiscoveryStart && ![[RYTYouTubeAuth sharedAuth] isSignedIn];
+    self.heading.hidden = guestHome;
+    self.collection.hidden = guestHome;
+    self.summary.hidden = guestHome;
+    self.searchBar.large = guestHome;
+    [self.searchBar setNeedsLayout];
+    if (guestHome) {
+        CGFloat fieldWidth = MIN(width, 540);
+        CGFloat center = size.height * (self.searchBar.isFirstResponder ? 0.33 : 0.46);
+        self.searchBar.frame = CGRectMake((size.width - fieldWidth) / 2, MAX(12, center - 34), fieldWidth, 68);
+        self.filters.hidden = YES;
+        return;
+    }
+    CGFloat top = 14;
     if (self.searchBar) {
         BOOL showFilters = self.feed == RYTDiscoverySearch;
-        self.suggestions.hidden = showFilters;
         self.filters.hidden = !showFilters;
-        if (size.width >= 570 && !showFilters) {
-            self.searchBar.frame = CGRectMake(inset - 8, 58, width - 124, 48);
-            self.suggestions.frame = CGRectMake(size.width - inset - 112, 58, 112, 48);
-            top = 112;
-        } else {
-            self.searchBar.frame = CGRectMake(inset - 8, 58, width + 16, 48);
-            self.suggestions.frame = CGRectMake(inset, 104, 108, 44);
-            self.filters.frame = CGRectMake(inset, 108, MIN(width, 310), 44);
-            top = showFilters ? 157 : 150;
+        self.searchBar.frame = CGRectMake(inset - 8, top, width + 16, 54);
+        top += 56;
+        if (showFilters) {
+            self.filters.frame = CGRectMake(inset, top, MIN(width, 310), 44);
+            top += 52;
         }
     }
+    if (self.resume && !self.resume.hidden) {
+        self.resume.frame = CGRectMake(inset, top, width, 46);
+        top += 60;
+    }
+    self.heading.frame = CGRectMake(inset, top, width, 42);
+    top += 46;
     self.summary.frame = CGRectMake(inset, top, width, 21);
     top += self.summary.text.length ? 28 : 4;
     CGFloat footer = self.more.hidden ? 0 : 50;
     self.collection.frame = CGRectMake(0, top, size.width, MAX(0, size.height - top - footer));
-    ((UICollectionViewFlowLayout *)self.collection.collectionViewLayout).sectionInset =
-        UIEdgeInsetsMake(4, inset, 18, inset);
+    if (self.lastLayoutWidth != size.width) {
+        self.lastLayoutWidth = size.width;
+        ((UICollectionViewFlowLayout *)self.collection.collectionViewLayout).sectionInset =
+            UIEdgeInsetsMake(4, inset, 18, inset);
+        [self.collection.collectionViewLayout invalidateLayout];
+    }
     self.more.frame = CGRectMake(0, size.height - footer, size.width, footer);
     self.state.frame = self.collection.frame;
-    [self.collection.collectionViewLayout invalidateLayout];
 }
 
 - (void)showState:(NSString *)title message:(NSString *)message
@@ -158,16 +240,19 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
 
 - (void)updateHeader {
     switch (self.feed) {
-        case RYTDiscoveryStart: self.heading.text = @"Buscar videos"; break;
+        case RYTDiscoveryStart:
+            self.heading.text = @"Descubrir";
+            break;
         case RYTDiscoverySearch: self.heading.text = @"Resultados"; break;
-        case RYTDiscoverySuggestions: self.heading.text = @"Sugerencias"; break;
         case RYTDiscoveryChannel: self.heading.text = self.channelDisplayName ?: @"Videos del canal"; break;
     }
-    if (self.videos.count) {
+    if (self.feed == RYTDiscoveryStart) {
+        self.summary.text = @"Publicaciones recientes de tus suscripciones";
+    } else if (self.videos.count) {
         self.summary.text = self.videos.count == 1 ? @"1 resultado" :
             [NSString stringWithFormat:@"%lu resultados", (unsigned long)self.videos.count];
     } else {
-        self.summary.text = self.loading ? @"Cargando…" : nil;
+        self.summary.text = nil;
     }
     self.more.hidden = !self.moreAvailable;
     self.more.enabled = !self.loading;
@@ -177,6 +262,8 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
 
 - (void)startFeed:(RYTDiscoveryFeed)feed {
     self.feed = feed;
+    [self.refresh endRefreshing];
+    self.refresh.hidden = feed != RYTDiscoveryStart;
     self.generation++;
     self.videos = @[];
     self.page = 0;
@@ -184,16 +271,10 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
     self.loading = NO;
     [self.collection reloadData];
     [self.collection setContentOffset:CGPointZero animated:NO];
+    [self updateResumeVideo];
     [self updateHeader];
-    if (feed == RYTDiscoveryStart) {
-        __weak typeof(self) weakSelf = self;
-        BOOL recent = [RYTLibraryStore searchHistory].count > 0;
-        [self showState:@"¿Qué quieres ver?"
-                message:@"Escribe una búsqueda o pega un enlace para abrir un video."
-            actionTitle:recent ? @"Ver búsquedas recientes" : @"Abrir la búsqueda"
-                 action:^{ if (recent) [weakSelf openRecentSearches]; else [weakSelf.searchBar becomeFirstResponder]; }];
-        return;
-    }
+    [self showState:nil message:nil actionTitle:nil action:nil];
+    if (feed == RYTDiscoveryStart && ![[RYTYouTubeAuth sharedAuth] isSignedIn]) return;
     [self requestPage:1];
 }
 
@@ -201,16 +282,17 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
     NSUInteger generation = self.generation;
     self.loading = YES;
     [self updateHeader];
-    if (page == 1) [self showState:@"Buscando videos…" message:@"La primera consulta puede tardar unos segundos."
-                       actionTitle:nil action:nil];
+    if (page == 1 && !self.videos.count)
+        [self showState:@"Cargando videos…" message:nil actionTitle:nil action:nil];
 
     __weak typeof(self) weakSelf = self;
     void (^done)(NSArray *, NSError *) = ^(NSArray *items, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || self.generation != generation) return;
         self.loading = NO;
+        [self.refresh endRefreshing];
         if (error) {
-            if (page == 1) {
+            if (page == 1 && !self.videos.count) {
                 __weak typeof(self) retryTarget = self;
                 [self showState:@"No se pudieron cargar los videos" message:error.localizedDescription
                     actionTitle:@"Volver a intentar" action:^{ [retryTarget requestPage:1]; }];
@@ -225,8 +307,9 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
         }
         self.page = page;
         NSMutableSet *identifiers = [NSMutableSet new];
-        NSMutableArray *merged = [self.videos mutableCopy];
-        for (RYTVideo *video in self.videos) {
+        NSArray *existing = page == 1 ? @[] : self.videos;
+        NSMutableArray *merged = [existing mutableCopy];
+        for (RYTVideo *video in existing) {
             NSString *key = video.isChannel ? video.browseID : video.videoId;
             if (key.length) [identifiers addObject:key];
         }
@@ -242,13 +325,14 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
                              items.count >= 20 && merged.count > previousCount;
         [self.collection reloadData];
         if (merged.count) [self showState:nil message:nil actionTitle:nil action:nil];
-        else [self showState:@"Sin resultados" message:@"Prueba otro nombre o un enlace de YouTube."
+        else [self showState:self.feed == RYTDiscoveryStart ? @"Todavía no hay publicaciones" : @"Sin resultados"
+                     message:self.feed == RYTDiscoveryStart ? @"Aquí aparecerán videos de tus suscripciones." : @"Prueba otro nombre o un enlace de YouTube."
                      actionTitle:nil action:nil];
         [self updateHeader];
     };
 
     if (self.feed == RYTDiscoveryChannel) [RYTAPI browseChannel:self.channelBrowseID page:page completion:done];
-    else if (self.feed == RYTDiscoverySuggestions) [RYTAPI home:done];
+    else if (self.feed == RYTDiscoveryStart) [RYTAPI home:done];
     else {
         NSString *filter = @[@"all", @"videos", @"channels"][MAX(0, self.filters.selectedSegmentIndex)];
         [RYTAPI search:self.query filter:filter page:page completion:done];
@@ -265,22 +349,18 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
     UIAlertController *actions = [UIAlertController alertControllerWithTitle:@"Explorar"
         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
-    [actions addAction:[UIAlertAction actionWithTitle:@"Sugerencias" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *action) { [weakSelf loadSuggestions]; }]];
+    if (self.feed != RYTDiscoveryStart) {
+        NSString *home = [[RYTYouTubeAuth sharedAuth] isSignedIn] ? @"Descubrir" : @"Volver al inicio";
+        [actions addAction:[UIAlertAction actionWithTitle:home style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) { [weakSelf search:@""]; }]];
+    }
     for (NSString *topic in @[@"Música", @"Juegos", @"Noticias", @"Deportes", @"Tráilers", @"Tecnología", @"En vivo"]) {
         [actions addAction:[UIAlertAction actionWithTitle:topic style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *action) { [weakSelf search:topic]; }]];
     }
     [actions addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
-    actions.popoverPresentationController.sourceView = self.suggestions;
-    actions.popoverPresentationController.sourceRect = self.suggestions.bounds;
+    actions.popoverPresentationController.barButtonItem = self.navigationItem.leftBarButtonItem;
     [self presentViewController:actions animated:YES completion:nil];
-}
-
-- (void)loadSuggestions {
-    [self.searchBar resignFirstResponder];
-    self.searchBar.text = nil;
-    [self startFeed:RYTDiscoverySuggestions];
 }
 
 - (void)loadNextPage {
@@ -293,7 +373,7 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
 }
 
 - (void)accountChanged {
-    if (self.feed == RYTDiscoverySuggestions) [self startFeed:self.feed];
+    if (self.feed == RYTDiscoveryStart) [self startFeed:self.feed];
 }
 
 - (void)search:(NSString *)query {
@@ -319,10 +399,12 @@ typedef NS_ENUM(NSUInteger, RYTDiscoveryFeed) {
 
 - (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar {
     [searchBar setShowsCancelButton:YES animated:YES];
+    [self.view setNeedsLayout];
 }
 
 - (void)searchBarTextDidEndEditing:(UISearchBar *)searchBar {
     [searchBar setShowsCancelButton:NO animated:YES];
+    [self.view setNeedsLayout];
 }
 
 - (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {

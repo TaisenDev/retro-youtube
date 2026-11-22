@@ -1,7 +1,8 @@
 #import "RYTDescriptionViewController.h"
 #import "RYTTheme.h"
+#import "RYTVideoFormat.h"
 
-@interface RYTDescriptionViewController ()
+@interface RYTDescriptionViewController () <UITextViewDelegate>
 @property (nonatomic, copy) NSString *videoTitle;
 @property (nonatomic, copy) NSString *metadata;
 @property (nonatomic, copy) NSString *videoDescription;
@@ -24,7 +25,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Descripción";
+    if (!self.title.length) self.title = @"Descripción";
     self.view.backgroundColor = RYTBackground();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Cerrar"
         style:UIBarButtonItemStyleDone target:self action:@selector(close)];
@@ -53,10 +54,27 @@
     self.body.textColor = RYTText();
     self.body.backgroundColor = [UIColor clearColor];
     self.body.editable = NO;
+    self.body.selectable = YES;
+    self.body.dataDetectorTypes = UIDataDetectorTypeLink;
+    self.body.linkTextAttributes = @{NSForegroundColorAttributeName: RYTAccent(),
+                                     NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle)};
+    self.body.delegate = self;
     self.body.scrollEnabled = NO;
     self.body.textContainerInset = UIEdgeInsetsZero;
     self.body.textContainer.lineFragmentPadding = 0;
     [self.scroll addSubview:self.body];
+}
+
+- (BOOL)textView:(UITextView *)textView shouldInteractWithURL:(NSURL *)url inRange:(NSRange)range {
+    NSString *videoID = RYTVideoIDFromURL(url);
+    if (videoID.length) {
+        [self dismissViewControllerAnimated:YES completion:^{
+            [[UIApplication sharedApplication] openURL:[NSURL URLWithString:
+                [@"retroyt://watch/" stringByAppendingString:videoID]]];
+        }];
+        return NO;
+    }
+    return [@[@"http", @"https"] containsObject:url.scheme.lowercaseString ?: @""];
 }
 
 - (void)viewWillLayoutSubviews {

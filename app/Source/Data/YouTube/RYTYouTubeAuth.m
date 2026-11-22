@@ -3,13 +3,12 @@
 
 NSString * const RYTYouTubeAccountDidChangeNotification = @"RYTYouTubeAccountDidChangeNotification";
 
-static NSString *const RYTAuthService = @"com.taisen.retroyt.youtube.session";
+static NSString *const RYTAuthService = @"com.taisen.retroyt.youtube.oauth2";
 static NSString *const RYTAuthAccount = @"refresh-token";
-static NSString *const RYTYouTubeBase = @"https://www.youtube.com";
-static NSString *const RYTDeviceCodeURL = @"https://www.youtube.com/o/oauth2/device/code";
-static NSString *const RYTTokenURL = @"https://www.youtube.com/o/oauth2/token";
+static NSString *const RYTDeviceCodeURL = @"https://oauth2.googleapis.com/device/code";
+static NSString *const RYTTokenURL = @"https://oauth2.googleapis.com/token";
 static NSString *const RYTRevokeURL = @"https://oauth2.googleapis.com/revoke";
-static NSString *const RYTDeviceScope = @"http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content";
+static NSString *const RYTDeviceScope = @"https://www.googleapis.com/auth/youtube";
 
 static NSError *RYTAuthError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"RYTYouTubeAuth" code:code
@@ -31,17 +30,17 @@ static NSData *RYTFormData(NSDictionary *values) {
     return [[parts componentsJoinedByString:@"&"] dataUsingEncoding:NSUTF8StringEncoding];
 }
 
-@interface RYTYouTubeAuth ()
+@interface RYTYouTubeAuth () <NSURLSessionTaskDelegate>
 @property (strong) NSURLSession *session;
 @property (copy) NSString *accessToken;
 @property (strong) NSDate *accessTokenExpiry;
 @property (assign) NSUInteger attempt;
 @property (copy) NSString *pendingDeviceCode;
-@property (copy) NSString *pendingClientID;
-@property (copy) NSString *pendingClientSecret;
 @property (copy) NSString *refreshToken;
 @property (copy) NSString *clientID;
 @property (copy) NSString *clientSecret;
+@property (strong) NSMutableArray *refreshWaiters;
+@property (assign) NSUInteger sessionGeneration;
 @end
 
 @implementation RYTYouTubeAuth
@@ -56,7 +55,10 @@ static NSData *RYTFormData(NSDictionary *values) {
         configuration.URLCache = nil;
         configuration.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
         configuration.timeoutIntervalForRequest = 20;
-        auth.session = [NSURLSession sessionWithConfiguration:configuration];
+        configuration.HTTPShouldSetCookies = NO;
+        configuration.URLCredentialStorage = nil;
+        auth.session = [NSURLSession sessionWithConfiguration:configuration delegate:auth
+                                               delegateQueue:[NSOperationQueue mainQueue]];
         [auth loadKeychainSession];
     });
     return auth;
@@ -109,6 +111,7 @@ static NSData *RYTFormData(NSDictionary *values) {
 }
 
 - (NSError *)deleteKeychainSession {
+    self.sessionGeneration++;
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)[self keychainQuery]);
     self.refreshToken = nil;
     self.clientID = nil;
@@ -133,91 +136,20 @@ static NSData *RYTFormData(NSDictionary *values) {
     return request;
 }
 
-- (NSMutableURLRequest *)postJSONRequest:(NSString *)url body:(NSDictionary *)body {
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]
-                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                       timeoutInterval:20];
-    request.HTTPMethod = @"POST";
-    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-    [request setValue:@"Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version" forHTTPHeaderField:@"User-Agent"];
-    return request;
-}
-
-- (void)discoverTVClient:(void (^)(NSString *, NSString *, NSError *))completion {
-    NSMutableURLRequest *pageRequest = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://www.youtube.com/tv"]
-                                                              cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                          timeoutInterval:20];
-    [pageRequest setValue:@"Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version" forHTTPHeaderField:@"User-Agent"];
-    [pageRequest setValue:@"en-US" forHTTPHeaderField:@"Accept-Language"];
-    [[self.session dataTaskWithRequest:pageRequest completionHandler:^(NSData *pageData, NSURLResponse *pageResponse, NSError *pageError) {
-        NSInteger pageStatus = [(NSHTTPURLResponse *)pageResponse statusCode];
-        NSString *html = pageData ? [[NSString alloc] initWithData:pageData encoding:NSUTF8StringEncoding] : nil;
-        if (pageError || pageStatus < 200 || pageStatus >= 300 || !html.length) {
-            completion(nil, nil, pageError ?: RYTAuthError(pageStatus, @"No se pudo obtener la configuración segura de autenticación de YouTube."));
-            return;
-        }
-        NSRegularExpression *scriptRegex = [NSRegularExpression regularExpressionWithPattern:@"<script\\s+id=\"base-js\"\\s+src=\"([^\"]+)\"[^>]*><\\/script>" options:0 error:nil];
-        NSTextCheckingResult *scriptMatch = [scriptRegex firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
-        if (!scriptMatch || [scriptMatch rangeAtIndex:1].location == NSNotFound) {
-            completion(nil, nil, RYTAuthError(1, @"YouTube cambió la configuración de inicio de sesión. Actualiza RetroYT para continuar."));
-            return;
-        }
-        NSString *scriptPath = [html substringWithRange:[scriptMatch rangeAtIndex:1]];
-        NSURL *scriptURL = [NSURL URLWithString:scriptPath relativeToURL:[NSURL URLWithString:RYTYouTubeBase]].absoluteURL;
-        NSString *scriptHost = scriptURL.host.lowercaseString;
-        BOOL trustedHost = [scriptHost isEqualToString:@"youtube.com"] || [scriptHost hasSuffix:@".youtube.com"];
-        if (![scriptURL.scheme.lowercaseString isEqualToString:@"https"] || !trustedHost) {
-            completion(nil, nil, RYTAuthError(2, @"YouTube devolvió una dirección de autenticación no válida."));
-            return;
-        }
-        NSMutableURLRequest *scriptRequest = [NSMutableURLRequest requestWithURL:scriptURL
-                                                                    cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                                timeoutInterval:20];
-        [scriptRequest setValue:@"Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version" forHTTPHeaderField:@"User-Agent"];
-        [scriptRequest setValue:@"https://www.youtube.com/tv" forHTTPHeaderField:@"Referer"];
-        [[self.session dataTaskWithRequest:scriptRequest completionHandler:^(NSData *scriptData, NSURLResponse *scriptResponse, NSError *scriptError) {
-            NSInteger scriptStatus = [(NSHTTPURLResponse *)scriptResponse statusCode];
-            NSString *javascript = scriptData ? [[NSString alloc] initWithData:scriptData encoding:NSUTF8StringEncoding] : nil;
-            if (scriptError || scriptStatus < 200 || scriptStatus >= 300 || !javascript.length) {
-                completion(nil, nil, scriptError ?: RYTAuthError(scriptStatus, @"YouTube no entregó la configuración de inicio de sesión."));
-                return;
-            }
-            NSRegularExpression *identityRegex = [NSRegularExpression regularExpressionWithPattern:@"clientId:\"([^\"]+)\",[^\\n\\r]*?:\"([^\"]+)\"" options:0 error:nil];
-            NSTextCheckingResult *identityMatch = [identityRegex firstMatchInString:javascript options:0 range:NSMakeRange(0, javascript.length)];
-            if (!identityMatch || [identityMatch rangeAtIndex:2].location == NSNotFound) {
-                completion(nil, nil, RYTAuthError(3, @"No se encontró una configuración válida de autenticación de YouTube."));
-                return;
-            }
-            NSString *clientID = [javascript substringWithRange:[identityMatch rangeAtIndex:1]];
-            NSString *clientSecret = [javascript substringWithRange:[identityMatch rangeAtIndex:2]];
-            if (![clientID hasSuffix:@".apps.googleusercontent.com"] || clientSecret.length < 8) {
-                completion(nil, nil, RYTAuthError(4, @"La configuración de autenticación de YouTube no pasó la validación."));
-                return;
-            }
-            completion(clientID, clientSecret, nil);
-        }] resume];
-    }] resume];
-}
-
-- (void)beginSignInWithCode:(void (^)(NSString *, NSString *, NSTimeInterval, NSError *))onCode
+- (void)beginSignInWithClientID:(NSString *)clientID secret:(NSString *)clientSecret code:(void (^)(NSString *, NSString *, NSTimeInterval, NSError *))onCode
                  completion:(void (^)(NSError *))completion {
     [self cancelSignIn];
     NSUInteger attempt = self.attempt;
     __weak typeof(self) weakSelf = self;
-    [self discoverTVClient:^(NSString *clientID, NSString *clientSecret, NSError *error) {
+    {
         RYTYouTubeAuth *strongSelf = weakSelf;
         if (!strongSelf || attempt != strongSelf.attempt) return;
-        if (error) { dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(error); }); return; }
-        strongSelf.pendingClientID = clientID;
-        strongSelf.pendingClientSecret = clientSecret;
-        NSString *deviceID = [NSUUID UUID].UUIDString;
-        NSMutableURLRequest *request = [strongSelf postJSONRequest:RYTDeviceCodeURL body:@{
-            @"client_id" : clientID,
-            @"scope" : RYTDeviceScope,
-            @"device_id" : deviceID,
-            @"device_model" : @"ytlr::"
+        if (![clientID hasSuffix:@".apps.googleusercontent.com"] || !clientSecret.length) {
+            completion(RYTAuthError(1, @"Ingresa el ID y el secreto de tu cliente OAuth de Google."));
+            return;
+        }
+        NSMutableURLRequest *request = [strongSelf postRequest:RYTDeviceCodeURL form:@{
+            @"client_id" : clientID, @"scope" : RYTDeviceScope
         }];
         [[strongSelf.session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *requestError) {
             if (attempt != strongSelf.attempt) return;
@@ -225,7 +157,8 @@ static NSData *RYTFormData(NSDictionary *values) {
             NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
             NSString *deviceCode = [json[@"device_code"] isKindOfClass:[NSString class]] ? json[@"device_code"] : nil;
             NSString *userCode = [json[@"user_code"] isKindOfClass:[NSString class]] ? json[@"user_code"] : nil;
-            NSString *verifyURL = [json[@"verification_url"] isKindOfClass:[NSString class]] ? json[@"verification_url"] : nil;
+            id verification = json[@"verification_url"] ?: json[@"verification_uri"];
+            NSString *verifyURL = [verification isKindOfClass:[NSString class]] ? verification : nil;
             NSTimeInterval expires = [json[@"expires_in"] respondsToSelector:@selector(doubleValue)] ? [json[@"expires_in"] doubleValue] : 0;
             NSTimeInterval interval = [json[@"interval"] respondsToSelector:@selector(doubleValue)] ? [json[@"interval"] doubleValue] : 5;
             NSURL *validatedURL = verifyURL ? [NSURL URLWithString:verifyURL] : nil;
@@ -247,7 +180,7 @@ static NSData *RYTFormData(NSDictionary *values) {
                               interval:MAX(5, interval) deadline:[NSDate dateWithTimeIntervalSinceNow:expires]
                                attempt:attempt completion:completion];
         }] resume];
-    }];
+    }
 }
 
 - (void)pollDeviceCode:(NSString *)deviceCode clientID:(NSString *)clientID clientSecret:(NSString *)clientSecret
@@ -260,12 +193,17 @@ static NSData *RYTFormData(NSDictionary *values) {
         return;
     }
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(interval * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(interval * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         RYTYouTubeAuth *strongSelf = weakSelf;
         if (!strongSelf || attempt != strongSelf.attempt || !strongSelf.pendingDeviceCode.length) return;
-        NSMutableURLRequest *request = [strongSelf postJSONRequest:RYTTokenURL body:@{
+        if (deadline.timeIntervalSinceNow <= 0) {
+            [strongSelf pollDeviceCode:deviceCode clientID:clientID clientSecret:clientSecret
+                              interval:interval deadline:deadline attempt:attempt completion:completion];
+            return;
+        }
+        NSMutableURLRequest *request = [strongSelf postRequest:RYTTokenURL form:@{
             @"client_id" : clientID, @"client_secret" : clientSecret,
-            @"code" : deviceCode, @"grant_type" : @"http://oauth.net/grant_type/device/1.0"
+            @"device_code" : deviceCode, @"grant_type" : @"urn:ietf:params:oauth:grant-type:device_code"
         }];
         [[strongSelf.session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *requestError) {
             if (attempt != strongSelf.attempt || !strongSelf.pendingDeviceCode.length) return;
@@ -317,8 +255,6 @@ static NSData *RYTFormData(NSDictionary *values) {
 - (void)cancelSignIn {
     self.attempt += 1;
     self.pendingDeviceCode = nil;
-    self.pendingClientID = nil;
-    self.pendingClientSecret = nil;
 }
 
 - (void)accessToken:(void (^)(NSString *, NSError *))completion {
@@ -330,27 +266,50 @@ static NSData *RYTFormData(NSDictionary *values) {
         if (completion) completion(nil, RYTAuthError(6, @"No hay una cuenta de YouTube conectada."));
         return;
     }
-    NSMutableURLRequest *request = [self postJSONRequest:RYTTokenURL body:@{
+    if (!completion) return;
+    if (self.refreshWaiters) { [self.refreshWaiters addObject:[completion copy]]; return; }
+    self.refreshWaiters = [NSMutableArray arrayWithObject:[completion copy]];
+    NSUInteger generation = self.sessionGeneration;
+    NSMutableURLRequest *request = [self postRequest:RYTTokenURL form:@{
         @"client_id" : self.clientID, @"client_secret" : self.clientSecret,
         @"refresh_token" : self.refreshToken, @"grant_type" : @"refresh_token"
     }];
     [[self.session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (generation != self.sessionGeneration) {
+            [self finishRefresh:nil error:RYTAuthError(7, @"La sesión cambió.")];
+            return;
+        }
         NSInteger status = [(NSHTTPURLResponse *)response statusCode];
         NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         NSString *token = [json[@"access_token"] isKindOfClass:[NSString class]] ? json[@"access_token"] : nil;
         if (error || status < 200 || status >= 300 || !token.length) {
             NSString *oauthError = [json[@"error"] isKindOfClass:[NSString class]] ? json[@"error"] : nil;
-            if ([oauthError isEqualToString:@"invalid_grant"]) (void)[self deleteKeychainSession];
+            if ([oauthError isEqualToString:@"invalid_grant"]) {
+                (void)[self deleteKeychainSession];
+                [[NSNotificationCenter defaultCenter] postNotificationName:RYTYouTubeAccountDidChangeNotification object:nil];
+            }
             NSError *failure = error ?: RYTAuthError(status, [oauthError isEqualToString:@"invalid_grant"] ?
                 @"La autorización venció o fue revocada. Vuelve a conectar tu cuenta." : @"No se pudo renovar la sesión de YouTube.");
-            if (completion) completion(nil, failure);
+            [self finishRefresh:nil error:failure];
             return;
         }
         self.accessToken = token;
         NSTimeInterval lifetime = [json[@"expires_in"] respondsToSelector:@selector(doubleValue)] ? [json[@"expires_in"] doubleValue] : 3600;
         self.accessTokenExpiry = [NSDate dateWithTimeIntervalSinceNow:lifetime];
-        if (completion) completion(token, nil);
+        [self finishRefresh:token error:nil];
     }] resume];
+}
+
+- (void)finishRefresh:(NSString *)token error:(NSError *)error {
+    NSArray *waiters = self.refreshWaiters;
+    self.refreshWaiters = nil;
+    for (void (^reply)(NSString *, NSError *) in waiters) reply(token, error);
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+     willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+     completionHandler:(void (^)(NSURLRequest *))reply {
+    reply(nil);
 }
 
 - (void)signOut:(void (^)(NSError *))completion {

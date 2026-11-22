@@ -11,9 +11,29 @@ RetroYT usa Objective-C, UIKit, NSURLSession y AVPlayer. El dispositivo principa
 
 ## Conexión y reproducción
 
-El cliente consulta YouTube por HTTPS. La cuenta es opcional para las sugerencias personalizadas. El cliente conserva sus credenciales de cuenta en el Llavero y reconoce el ajuste histórico `rytInnerTubeKey` si existe en el dispositivo. La dirección del servidor de instalaciones anteriores ya no se consulta.
+El cliente consulta YouTube por HTTPS. La búsqueda y la reproducción públicas funcionan sin cuenta. El cliente conserva la sesión autorizada en el Llavero del dispositivo.
 
-AVPlayer reproduce HLS o MP4 compatible cuando el adaptador obtiene una URL utilizable. Las calidades y los subtítulos dependen del video. El adaptador directo usa una interfaz de YouTube que puede cambiar. Puede haber videos sin un formato compatible con el iPad. Se verificaron la compilación armv7 y el paquete. La reproducción real y el inicio de sesión quedan pendientes de prueba en iOS 8.4.1.
+### Conectar una cuenta
+
+1. En Google Cloud habilita YouTube Data API v3 y crea un cliente OAuth del tipo **TV y dispositivos con entrada limitada**. Si el proyecto está en prueba, añade tu cuenta a los usuarios autorizados.
+2. En **Ajustes → Cuenta de YouTube**, ingresa el ID y secreto de ese cliente. Autoriza el código que muestra el iPad desde la página de Google, también disponible desde un equipo con navegador moderno.
+3. El inicio ordena las publicaciones recientes de hasta doce canales suscritos según relevancia. En la ficha de cada video puedes leer comentarios principales y marcar o quitar Me gusta. La portada personalizada de la web y la escritura de comentarios no están disponibles a través de este flujo.
+
+### Abrir enlaces
+
+Toca un enlace de YouTube en una descripción para reproducirlo dentro de RetroYT. Desde otra app, copia el enlace y pégalo en la búsqueda. En Safari puedes crear un favorito **Abrir en RetroYT** y editar su dirección a:
+
+```javascript
+javascript:location.href='retroyt://open?url='+encodeURIComponent(location.href)
+```
+
+Úsalo sobre la página de un video. iOS 8 no ofrece Universal Links para asignar enlaces HTTPS de otras apps a RetroYT.
+
+### Pantalla bloqueada
+
+Activa **Ajustes → Reproducción → Reproducción en segundo plano** si quieres seguir escuchando al bloquear el iPad o cambiar de app. La pantalla de bloqueo ofrece controles de reproducción. El ajuste está apagado por defecto.
+
+AVPlayer reproduce HLS o MP4 compatible cuando el adaptador obtiene una URL utilizable. Las calidades y los subtítulos dependen del video. El adaptador directo usa una interfaz de YouTube que puede cambiar. Puede haber videos sin un formato compatible con el iPad.
 
 ## Enlaces
 

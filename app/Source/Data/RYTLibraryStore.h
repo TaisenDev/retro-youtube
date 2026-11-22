@@ -11,6 +11,8 @@ extern NSString * const RYTLibraryDidChangeNotification;
 + (void)setSavesHistory:(BOOL)enabled;
 + (BOOL)resumesPlayback;
 + (void)setResumesPlayback:(BOOL)enabled;
++ (BOOL)continuesInBackground;
++ (void)setContinuesInBackground:(BOOL)enabled;
 + (NSTimeInterval)positionForVideoID:(NSString *)videoID;
 + (void)savePosition:(NSTimeInterval)position duration:(NSTimeInterval)duration forVideoID:(NSString *)videoID;
 + (void)clearPositionForVideoID:(NSString *)videoID;

@@ -12,8 +12,10 @@ RetroYT_FILES = \
 	Source/Domain/RYTVideoFormat.m \
 	Source/Data/RYTAPI.m \
 	Source/Data/RYTLibraryStore.m \
+	Source/Data/RYTLocalTV.m \
 	Source/Data/YouTube/RYTInnerTubeClient.m \
 	Source/Data/YouTube/RYTYouTubeAuth.m \
+	Source/Data/YouTube/RYTYouTubeData.m \
 	Source/Design/RYTTheme.m \
 	Source/Design/RYTIcons.m \
 	Source/Design/RYTThumbnailView.m \
@@ -24,6 +26,8 @@ RetroYT_FILES = \
 	Source/Features/Library/RYTSavedVideosViewController.m \
 	Source/Features/Playback/RYTPlaybackCells.m \
 	Source/Features/Playback/RYTDescriptionViewController.m \
+	Source/Features/Playback/RYTCommentsViewController.m \
+	Source/Features/Playback/RYTTVPickerViewController.m \
 	Source/Features/Playback/RYTPlayerViewController.m \
 	Source/Features/Settings/RYTSettingsViewController.m \
 	Source/Features/Settings/RYTYouTubeAccountViewController.m

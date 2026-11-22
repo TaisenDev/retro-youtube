@@ -1,5 +1,6 @@
 #import "RYTAPI.h"
 #import "RYTInnerTubeClient.h"
+#import "RYTYouTubeData.h"
 
 @implementation RYTAPI
 
@@ -10,6 +11,8 @@
         NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         config.HTTPShouldSetCookies = NO;
         config.HTTPMaximumConnectionsPerHost = 4;
+        config.URLCache = [[NSURLCache alloc] initWithMemoryCapacity:2 * 1024 * 1024
+            diskCapacity:24 * 1024 * 1024 diskPath:@"retroyt-images"];
         config.timeoutIntervalForRequest = 30;
         session = [NSURLSession sessionWithConfiguration:config];
     });
@@ -17,7 +20,7 @@
 }
 
 + (NSString *)thumbnailForVideoID:(NSString *)videoID {
-    return videoID.length ? [NSString stringWithFormat:@"https://img.youtube.com/vi/%@/hqdefault.jpg", videoID] : @"";
+    return videoID.length ? [NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/hqdefault.jpg", videoID] : @"";
 }
 
 + (RYTVideo *)videoFromDict:(NSDictionary *)dictionary {
@@ -36,7 +39,7 @@
 }
 
 + (void)home:(void (^)(NSArray *, NSError *))done {
-    [RYTInnerTubeClient home:done];
+    [RYTYouTubeData subscriptions:done];
 }
 
 + (void)related:(NSString *)videoID title:(NSString *)title completion:(void (^)(NSArray *, NSError *))done {

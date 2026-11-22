@@ -1,3 +1,4 @@
+#import "RYTAPI.h"
 #import "RYTVideoTile.h"
 #import "RYTLibraryStore.h"
 #import "RYTTheme.h"
@@ -104,7 +105,7 @@
          (video.channel.length ? video.channel : views));
     self.duration.text = RYTFormatDuration(video.duration);
     self.duration.hidden = video.isChannel || !self.duration.text.length;
-    [self.thumbnail ryt_loadURL:video.thumbURL maxPixels:480];
+    [self.thumbnail ryt_loadURL:video.thumbURL fallback:(video.isChannel ? nil : [RYTAPI thumbnailForVideoID:video.videoId]) maxPixels:480];
 
     self.openAction = openAction;
     self.queueAction = queueAction;

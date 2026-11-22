@@ -95,6 +95,14 @@ static NSString * const PositionPrefix = @"rytpos.";
     [self notifyChanged];
 }
 
++ (BOOL)continuesInBackground {
+    return [[self defaults] boolForKey:@"rytBackgroundPlayback"];
+}
+
++ (void)setContinuesInBackground:(BOOL)enabled {
+    [[self defaults] setBool:enabled forKey:@"rytBackgroundPlayback"];
+}
+
 + (NSString *)positionKeyForVideoID:(NSString *)videoID {
     return [PositionPrefix stringByAppendingString:videoID];
 }

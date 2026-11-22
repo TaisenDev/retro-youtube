@@ -1,5 +1,19 @@
 # Cambios
 
+## v0.3.1
+
+- Búsqueda grande y centrada cuando no hay cuenta conectada. Explorar está en la barra superior y Descubrir aparece al conectar una cuenta.
+- Control TV junto a CC y Calidad. RetroYT busca receptores RetroYT TV automáticamente por Bonjour en la red local.
+
+## v0.3.0
+
+- Inicio con búsqueda, acceso a enlaces copiados, continuación del último video y selección pública o publicaciones recientes de suscripciones.
+- Reproducción HLS sin esperar una descarga preliminar del manifiesto. Menús de calidad y subtítulos que se abren mientras se preparan las opciones.
+- Miniaturas con caché en disco, decodificación reducida y alternativa JPEG.
+- Ajuste de reproducción en segundo plano, apagado por defecto. En la pantalla bloqueada se escucha el audio.
+- Autorización mediante OAuth de Google, lectura de comentarios y Me gusta mediante YouTube Data API.
+- Enlaces interactivos en las descripciones y envío local a RetroYT TV.
+
 ## v0.2.1
 
 - ImageIO reduce las miniaturas al tamaño de sus vistas. Una cola serial controla la decodificación, la caché se limita a 8 MiB y se vacía al recibir un aviso de memoria.

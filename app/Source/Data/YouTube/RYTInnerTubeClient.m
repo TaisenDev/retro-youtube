@@ -1,5 +1,4 @@
 #import "RYTInnerTubeClient.h"
-#import "RYTYouTubeAuth.h"
 #import "RYTAPI.h"
 
 // Configuración pública del cliente WEB actual de YouTube.
@@ -146,7 +145,6 @@ static void RYTCollectVideos(id node, NSMutableArray *videos, NSMutableSet *seen
           authorization:(NSString *)authorization clientName:(NSString *)clientName
           clientVersion:(NSString *)clientVersion userAgent:(NSString *)userAgent
              completion:(void (^)(NSDictionary *, NSError *))done;
-+ (void)loadAnonymousHome:(void (^)(NSArray *, NSError *))done;
 @end
 
 @implementation RYTInnerTubeClient
@@ -233,7 +231,6 @@ static void RYTCollectVideos(id node, NSMutableArray *videos, NSMutableSet *seen
         NSString *visitor = json[@"responseContext"][@"visitorData"];
         if ([visitor isKindOfClass:[NSString class]] && visitor.length) {
             [[NSUserDefaults standardUserDefaults] setObject:visitor forKey:@"rytInnerTubeVisitorData"];
-            [[NSUserDefaults standardUserDefaults] synchronize];
         }
         done(json, nil);
     }] resume];
@@ -331,101 +328,30 @@ static void RYTCollectVideos(id node, NSMutableArray *videos, NSMutableSet *seen
     }];
 }
 
-+ (void)home:(void (^)(NSArray *, NSError *))done {
-    RYTYouTubeAuth *auth = [RYTYouTubeAuth sharedAuth];
-    if ([auth isSignedIn]) {
-        [auth accessToken:^(NSString *token, NSError *authError) {
-            if (token.length) {
-                RYTInnerTubeClient *client = [self sharedClient];
-                NSDictionary *context = @{ @"client" : @{
-                    @"clientName" : @"TVHTML5", @"clientVersion" : @"7.20260311.12.00",
-                    @"hl" : @"es-419", @"gl" : @"AR"
-                }};
-                NSDictionary *payload = @{@"context" : context, @"browseId" : @"FEwhat_to_watch"};
-                CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
-                [client requestEndpoint:@"browse" payload:payload authorization:[@"Bearer " stringByAppendingString:token]
-                             clientName:@"7" clientVersion:@"7.20260311.12.00"
-                              userAgent:@"Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
-                             completion:^(NSDictionary *json, NSError *error) {
-                    if (!error) {
-                        NSMutableArray *raw = [NSMutableArray new];
-                        NSMutableSet *seen = [NSMutableSet new];
-                        __block NSString *next = nil;
-                        RYTCollectVideos(json, raw, seen, &next);
-                        NSMutableArray *videos = [NSMutableArray new];
-                        for (NSDictionary *entry in raw) {
-                            if ([entry[@"isChannel"] boolValue]) continue;
-                            [videos addObject:[RYTAPI videoFromDict:entry]];
-                        }
-                        NSLog(@"[RetroYT direct] authenticated home parsed %lu items in %.2fs",
-                              (unsigned long)videos.count, CFAbsoluteTimeGetCurrent() - started);
-                        if (videos.count) {
-                            dispatch_async(dispatch_get_main_queue(), ^{ done(videos, nil); });
-                            return;
-                        }
-                        NSLog(@"[RetroYT direct] authenticated home contained no parsed videos; using anonymous fallback");
-                    } else {
-                        NSLog(@"[RetroYT direct] authenticated home failed (HTTP/API error); using anonymous fallback");
-                    }
-                    [self loadAnonymousHome:done];
-                }];
-            } else {
-                NSLog(@"[RetroYT direct] couldn't renew account session; using anonymous home");
-                [self loadAnonymousHome:done];
-            }
-        }];
-        return;
-    }
-    [self loadAnonymousHome:done];
-}
-
-+ (void)loadAnonymousHome:(void (^)(NSArray *, NSError *))done {
-    // YouTube entrega un aviso a visitantes sin sesión, así que la portada
-    // anónima se arma con búsquedas temáticas y no se presenta como feed personal.
-    NSArray *queries = @[@"música del momento", @"tecnología videojuegos", @"noticias deportes trailers"];
-    NSMutableArray *groups = [NSMutableArray new];
-    for (NSUInteger i = 0; i < queries.count; i++) [groups addObject:[NSNull null]];
-    dispatch_group_t group = dispatch_group_create();
-    __block NSError *firstError = nil;
-    CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
-    for (NSUInteger index = 0; index < queries.count; index++) {
-        dispatch_group_enter(group);
-        [self search:queries[index] page:1 completion:^(NSArray *items, NSError *error) {
-            NSMutableArray *normalVideos = [NSMutableArray new];
-            for (RYTVideo *video in items ?: @[]) {
-                if (normalVideos.count < 6) [normalVideos addObject:video];
-            }
-            groups[index] = normalVideos;
-            if (error && !firstError) firstError = error;
-            dispatch_group_leave(group);
-        }];
-    }
-    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
-        NSMutableArray *videos = [NSMutableArray new];
-        for (NSUInteger row = 0; row < 6; row++) {
-            for (NSArray *items in groups) {
-                if ([items isKindOfClass:[NSArray class]] && row < items.count) [videos addObject:items[row]];
-            }
-        }
-        NSTimeInterval elapsed = CFAbsoluteTimeGetCurrent() - started;
-        NSLog(@"[RetroYT direct] home parsed %lu items in %.2fs",
-              (unsigned long)videos.count, elapsed);
-        if (!videos.count && firstError) done(nil, firstError);
-        else done(videos, nil);
-    });
-}
-
 + (void)related:(NSString *)videoID title:(NSString *)title completion:(void (^)(NSArray *, NSError *))done {
-    NSString *query = title.length ? title : @"YouTube";
-    [self search:query page:1 completion:^(NSArray *items, NSError *error) {
-        if (error) { done(nil, error); return; }
-        NSMutableArray *related = [NSMutableArray new];
-        for (RYTVideo *video in items) {
-            if (![video.videoId isEqualToString:videoID]) [related addObject:video];
-            if (related.count >= 24) break;
-        }
-        done(related, nil);
-    }];
+    RYTInnerTubeClient *client = [self sharedClient];
+    [client requestEndpoint:@"next" payload:@{@"context": [client context], @"videoId": videoID}
+        completion:^(NSDictionary *json, NSError *error) {
+            id results = json[@"contents"][@"twoColumnWatchNextResults"][@"secondaryResults"];
+            NSMutableArray *raw = [NSMutableArray array];
+            RYTCollectVideos(results, raw, [NSMutableSet set], NULL);
+            NSMutableArray *videos = [NSMutableArray array];
+            for (NSDictionary *entry in raw) {
+                if ([entry[@"isChannel"] boolValue] || [entry[@"id"] isEqualToString:videoID]) continue;
+                [videos addObject:[RYTAPI videoFromDict:entry]];
+                if (videos.count == 24) break;
+            }
+            if (videos.count || !title.length) {
+                dispatch_async(dispatch_get_main_queue(), ^{ done(videos, videos.count ? nil : error); });
+                return;
+            }
+            [self search:title filter:@"videos" page:1 completion:^(NSArray *items, NSError *searchError) {
+                NSPredicate *otherVideo = [NSPredicate predicateWithBlock:^BOOL(RYTVideo *video, NSDictionary *bindings) {
+                    return !video.isChannel && ![video.videoId isEqualToString:videoID];
+                }];
+                done([items filteredArrayUsingPredicate:otherVideo], searchError);
+            }];
+        }];
 }
 
 + (void)resolvePlayer:(NSString *)videoID completion:(void (^)(NSDictionary *, NSError *))done {
@@ -531,65 +457,68 @@ static void RYTCollectVideos(id node, NSMutableArray *videos, NSMutableSet *seen
             dispatch_async(dispatch_get_main_queue(), ^{ done(nil, failure); });
             return;
         }
-        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:hlsURL
-            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:20];
-        [request setValue:userAgent forHTTPHeaderField:@"User-Agent"];
-        [[client.session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *manifestError) {
-            NSInteger status = [(NSHTTPURLResponse *)response statusCode];
-            NSString *manifest = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
-            if (manifestError || status < 200 || status >= 300 || ![manifest hasPrefix:@"#EXTM3U"]) {
-                NSError *failure = manifestError ?: RYTInnerTubeError(status ?: -1,
-                    [NSString stringWithFormat:@"No se pudo cargar el manifiesto HLS (HTTP %ld).", (long)status]);
-                dispatch_async(dispatch_get_main_queue(), ^{ done(nil, failure); });
-                return;
-            }
-            NSMutableDictionary *bestByHeight = [NSMutableDictionary new];
-            NSArray *lines = [manifest componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
-            NSRegularExpression *resolutionRegex = [NSRegularExpression regularExpressionWithPattern:@"RESOLUTION=([0-9]+)x([0-9]+)" options:0 error:nil];
-            NSRegularExpression *bandwidthRegex = [NSRegularExpression regularExpressionWithPattern:@"(?:AVERAGE-BANDWIDTH|BANDWIDTH)=([0-9]+)" options:0 error:nil];
-            for (NSString *line in lines) {
-                if (![line hasPrefix:@"#EXT-X-STREAM-INF:"]) continue;
-                NSTextCheckingResult *resolution = [resolutionRegex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
-                NSTextCheckingResult *bandwidth = [bandwidthRegex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
-                if (resolution.numberOfRanges > 2 && bandwidth.numberOfRanges > 1) {
-                    NSInteger height = [[line substringWithRange:[resolution rangeAtIndex:2]] integerValue];
-                    double rate = [[line substringWithRange:[bandwidth rangeAtIndex:1]] doubleValue];
-                    NSString *codecs = @"";
-                    NSRange codecStart = [line rangeOfString:@"CODECS=\""];
-                    if (codecStart.location != NSNotFound) {
-                        NSUInteger start = NSMaxRange(codecStart);
-                        NSRange codecEnd = [line rangeOfString:@"\"" options:0 range:NSMakeRange(start, line.length - start)];
-                        if (codecEnd.location != NSNotFound) codecs = [line substringWithRange:NSMakeRange(start, codecEnd.location - start)];
-                    }
-                    BOOL h264 = !codecs.length || [codecs containsString:@"avc1"] || [codecs containsString:@"avc3"];
-                    // El mini 1 decodifica H.264 hasta 1080p; descarta 1440p/4K,
-                    // AV1 y VP9 para no ofrecer variantes inútiles en este hardware.
-                    if (height > 0 && height <= 1080 && rate > 0 && h264) {
-                        NSDictionary *candidate = @{@"height": @(height), @"bandwidth": @(rate)};
-                        if ([bestByHeight[@(height)][@"bandwidth"] doubleValue] < rate)
-                            bestByHeight[@(height)] = candidate;
-                    }
+        NSDictionary *meta = @{
+            @"hls": hlsURL.absoluteString,
+            @"streamUserAgent": userAgent ?: @"",
+            @"title": video[@"title"] ?: @"",
+            @"channel": video[@"author"] ?: @"",
+            @"description": video[@"shortDescription"] ?: @"",
+            @"views": video[@"viewCount"] ?: @"",
+            @"uploadDate": video[@"publishDate"] ?: @"",
+            @"duration": video[@"lengthSeconds"] ?: @"",
+            @"isLive": @([video[@"isLiveContent"] boolValue])
+        };
+        NSLog(@"[RetroYT direct] resolved %@ HLS in %.2fs", videoID, CFAbsoluteTimeGetCurrent() - started);
+        dispatch_async(dispatch_get_main_queue(), ^{ done(meta, nil); });
+    }];
+}
+
++ (void)qualitiesForManifest:(NSURL *)url userAgent:(NSString *)userAgent
+                  completion:(void (^)(NSArray *))done {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10];
+    if (userAgent.length) [request setValue:userAgent forHTTPHeaderField:@"User-Agent"];
+    [[[self sharedClient].session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [(NSHTTPURLResponse *)response statusCode];
+        NSString *manifest = data.length <= 1024 * 1024 ? [[NSString alloc] initWithData:data ?: [NSData data]
+                                                                                 encoding:NSUTF8StringEncoding] : nil;
+        if (error || status != 200 || ![manifest hasPrefix:@"#EXTM3U"]) {
+            dispatch_async(dispatch_get_main_queue(), ^{ done(nil); });
+            return;
+        }
+        NSMutableDictionary *bestByHeight = [NSMutableDictionary new];
+        NSArray *lines = [manifest componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+        NSRegularExpression *resolutionRegex = [NSRegularExpression regularExpressionWithPattern:@"RESOLUTION=([0-9]+)x([0-9]+)" options:0 error:nil];
+        NSRegularExpression *bandwidthRegex = [NSRegularExpression regularExpressionWithPattern:@"(?:AVERAGE-BANDWIDTH|BANDWIDTH)=([0-9]+)" options:0 error:nil];
+        for (NSString *line in lines) {
+            if (![line hasPrefix:@"#EXT-X-STREAM-INF:"]) continue;
+            NSTextCheckingResult *resolution = [resolutionRegex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
+            NSTextCheckingResult *bandwidth = [bandwidthRegex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
+            if (resolution.numberOfRanges > 2 && bandwidth.numberOfRanges > 1) {
+                NSInteger height = [[line substringWithRange:[resolution rangeAtIndex:2]] integerValue];
+                double rate = [[line substringWithRange:[bandwidth rangeAtIndex:1]] doubleValue];
+                NSString *codecs = @"";
+                NSRange codecStart = [line rangeOfString:@"CODECS=\""];
+                if (codecStart.location != NSNotFound) {
+                    NSUInteger start = NSMaxRange(codecStart);
+                    NSRange codecEnd = [line rangeOfString:@"\"" options:0 range:NSMakeRange(start, line.length - start)];
+                    if (codecEnd.location != NSNotFound) codecs = [line substringWithRange:NSMakeRange(start, codecEnd.location - start)];
+                }
+                BOOL h264 = !codecs.length || [codecs containsString:@"avc1"] || [codecs containsString:@"avc3"];
+                // El mini 1 decodifica H.264 hasta 1080p; descarta 1440p/4K,
+                // AV1 y VP9 para no ofrecer variantes inútiles en este hardware.
+                if (height > 0 && height <= 1080 && rate > 0 && h264) {
+                    NSDictionary *candidate = @{@"height": @(height), @"bandwidth": @(rate)};
+                    if ([bestByHeight[@(height)][@"bandwidth"] doubleValue] < rate)
+                        bestByHeight[@(height)] = candidate;
                 }
             }
-            NSArray *qualities = [[bestByHeight allValues] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-                return [b[@"height"] compare:a[@"height"]];
-            }];
-            NSMutableDictionary *meta = [@{
-                @"hls": hlsURL.absoluteString,
-                @"title": video[@"title"] ?: @"",
-                @"channel": video[@"author"] ?: @"",
-                @"description": video[@"shortDescription"] ?: @"",
-                @"views": video[@"viewCount"] ?: @"",
-                @"uploadDate": video[@"publishDate"] ?: @"",
-                @"qualities": qualities,
-                @"duration": video[@"lengthSeconds"] ?: @"",
-            } mutableCopy];
-            if ([video[@"isLiveContent"] boolValue]) meta[@"isLive"] = @YES;
-            NSLog(@"[RetroYT direct] resolved %@ HLS in %.2fs; %lu qualities; manifest HTTP %ld",
-                  videoID, CFAbsoluteTimeGetCurrent() - started, (unsigned long)qualities.count, (long)status);
-            dispatch_async(dispatch_get_main_queue(), ^{ done(meta, nil); });
-        }] resume];
-    }];
+        }
+        NSArray *qualities = [[bestByHeight allValues] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            return [b[@"height"] compare:a[@"height"]];
+        }];
+        dispatch_async(dispatch_get_main_queue(), ^{ done(qualities); });
+    }] resume];
 }
 
 - (void)postEndpoint:(NSString *)endpoint payload:(NSDictionary *)payload
