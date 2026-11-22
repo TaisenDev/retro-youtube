@@ -28,7 +28,7 @@ RetroYT_FILES = \
 	Source/Features/Settings/RYTSettingsViewController.m \
 	Source/Features/Settings/RYTYouTubeAccountViewController.m
 
-RetroYT_FRAMEWORKS = UIKit Foundation AVFoundation AVKit MediaPlayer Security
+RetroYT_FRAMEWORKS = UIKit Foundation AVFoundation AVKit MediaPlayer Security ImageIO
 RetroYT_CFLAGS = -fobjc-arc -Wno-deprecated-declarations \
 	-ISource/App -ISource/Domain -ISource/Data -ISource/Data/YouTube -ISource/Design \
 	-ISource/Features/Discovery -ISource/Features/Library -ISource/Features/Playback -ISource/Features/Settings

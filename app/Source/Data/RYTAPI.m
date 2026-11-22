@@ -9,6 +9,7 @@
     dispatch_once(&onceToken, ^{
         NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         config.HTTPShouldSetCookies = NO;
+        config.HTTPMaximumConnectionsPerHost = 4;
         config.timeoutIntervalForRequest = 30;
         session = [NSURLSession sessionWithConfiguration:config];
     });

@@ -72,7 +72,7 @@
 - (void)configureWithVideo:(RYTVideo *)video position:(NSTimeInterval)position
                 annotation:(NSString *)annotation {
     self.videoTitle.text = video.title.length ? video.title : @"Video";
-    [self.thumbnail ryt_loadURL:video.thumbURL];
+    [self.thumbnail ryt_loadURL:video.thumbURL maxPixels:192];
     NSMutableArray *labels = [NSMutableArray array];
     if (annotation.length) [labels addObject:annotation];
     if (position > 0) {
