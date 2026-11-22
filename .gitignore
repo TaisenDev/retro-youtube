@@ -3,6 +3,7 @@ app/packages/
 app/artifacts/
 *.deb
 *.log
+/app/Vendor/GoogleCast/
 /dist/
 .env
 .env.*

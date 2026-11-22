@@ -4,7 +4,7 @@ Cliente nativo de YouTube para iPad mini 1 con iOS 8.4.1 y jailbreak. El inicio 
 
 - [Funciones, compilación y compatibilidad](app/README.md)
 - [Diseño de las pantallas](DESIGN.md)
-- [Receptor de RetroYT para Android TV](android-tv/README.md)
+- Google Cast usa el receptor multimedia predeterminado integrado en televisores compatibles; no requiere instalar RetroYT en la TV.
 
 RetroYT conserva el identificador `com.taisen.retroyt` y la biblioteca local. Código de TaisenDev.
 

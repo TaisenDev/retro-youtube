@@ -35,6 +35,12 @@ Activa **Ajustes → Reproducción → Reproducción en segundo plano** si quier
 
 AVPlayer reproduce HLS o MP4 compatible cuando el adaptador obtiene una URL utilizable. Las calidades y los subtítulos dependen del video. El adaptador directo usa una interfaz de YouTube que puede cambiar. Puede haber videos sin un formato compatible con el iPad.
 
+### Enviar a una TV con Google Cast
+
+El botón Cast usa el SDK oficial iOS Sender 4.2.0 y el receptor multimedia predeterminado de Google (`CC1AD845`). No instala ni requiere RetroYT TV. El televisor debe tener Chromecast/Google Cast integrado, compartir la red local y poder acceder a la URL del video. La TV reproduce el flujo directamente; algunos enlaces o formatos que solo funcionan en AVPlayer pueden no ser compatibles con el receptor Cast.
+
+El proyecto está fijado a una versión del SDK cuyo podspec oficial declara iOS 8.0. Se descarga desde `developers.google.com` y el script comprueba su SHA-256 antes de extraerlo y conservar solo armv7. El binario no se guarda en Git; Theos lo enlaza desde `app/Vendor/GoogleCast/` y empaqueta el recurso necesario. Para prepararlo manualmente, define `THEOS` y ejecuta `bash tools/fetch-google-cast-sdk.sh` desde la raíz del repositorio. El SDK es antiguo porque el iPad mini 1 no puede usar las versiones actuales.
+
 ## Enlaces
 
 RetroYT admite `retroyt://watch?v=VIDEO_ID` y `retroyt://VIDEO_ID`. En Buscar puedes pegar enlaces válidos de `youtube.com` y `youtu.be`, incluidos videos incrustados y transmisiones en directo.
@@ -53,7 +59,7 @@ El identificador de aplicación, el esquema de enlaces y las claves de historial
 
 ## Compilar en Linux o WSL
 
-Requiere Theos, un SDK 16.5 parcheado, un toolchain armv7 y `rsync`.
+Requiere Theos, un SDK 16.5 parcheado, un toolchain armv7, `rsync`, `curl`, `sha256sum` y `unzip`. La primera compilación descarga unos 20 MiB del SDK oficial de Google Cast.
 
 ```sh
 export THEOS=/ruta/a/theos

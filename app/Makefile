@@ -12,7 +12,7 @@ RetroYT_FILES = \
 	Source/Domain/RYTVideoFormat.m \
 	Source/Data/RYTAPI.m \
 	Source/Data/RYTLibraryStore.m \
-	Source/Data/RYTLocalTV.m \
+	Source/Data/RYTCastService.m \
 	Source/Data/YouTube/RYTInnerTubeClient.m \
 	Source/Data/YouTube/RYTYouTubeAuth.m \
 	Source/Data/YouTube/RYTYouTubeData.m \
@@ -27,14 +27,19 @@ RetroYT_FILES = \
 	Source/Features/Playback/RYTPlaybackCells.m \
 	Source/Features/Playback/RYTDescriptionViewController.m \
 	Source/Features/Playback/RYTCommentsViewController.m \
-	Source/Features/Playback/RYTTVPickerViewController.m \
 	Source/Features/Playback/RYTPlayerViewController.m \
 	Source/Features/Settings/RYTSettingsViewController.m \
 	Source/Features/Settings/RYTYouTubeAccountViewController.m
 
-RetroYT_FRAMEWORKS = UIKit Foundation AVFoundation AVKit MediaPlayer Security ImageIO
+CAST_SDK = Vendor/GoogleCast/GoogleCastSDK-ios-4.2.0/GoogleCast.framework
+RetroYT_FRAMEWORKS = UIKit Foundation AVFoundation AVKit MediaPlayer Security ImageIO \
+	Accelerate AudioToolbox CFNetwork CoreBluetooth CoreData CoreGraphics CoreText MediaAccessibility QuartzCore \
+	SystemConfiguration
+RetroYT_RESOURCE_DIRS = Resources
 RetroYT_CFLAGS = -fobjc-arc -Wno-deprecated-declarations \
+	-I$(CAST_SDK)/Headers -FVendor/GoogleCast/GoogleCastSDK-ios-4.2.0 \
 	-ISource/App -ISource/Domain -ISource/Data -ISource/Data/YouTube -ISource/Design \
 	-ISource/Features/Discovery -ISource/Features/Library -ISource/Features/Playback -ISource/Features/Settings
+RetroYT_LDFLAGS = -FVendor/GoogleCast/GoogleCastSDK-ios-4.2.0 -framework GoogleCast -ObjC -lc++ -lz
 
 include $(THEOS_MAKE_PATH)/application.mk

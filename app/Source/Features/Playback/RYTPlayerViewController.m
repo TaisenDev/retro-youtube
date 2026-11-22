@@ -5,8 +5,8 @@
 #import "RYTYouTubeAccountViewController.h"
 #import "RYTYouTubeAuth.h"
 #import "RYTYouTubeData.h"
-#import "RYTLocalTV.h"
-#import "RYTTVPickerViewController.h"
+#import "RYTCastService.h"
+#import <GoogleCast/GoogleCast.h>
 #import "RYTInnerTubeClient.h"
 #import "RYTSavedVideoCell.h"
 #import "RYTAPI.h"
@@ -28,7 +28,7 @@
 @property (strong) MPVolumeView *airPlayButton;
 @property (strong) UIButton *captionsButton;
 @property (strong) UIButton *qualityButton;
-@property (strong) UIButton *tvButton;
+@property (strong) GCKUICastButton *castButton;
 @property (copy) NSArray *availableQualities;
 @property (copy) NSString *playerDisplayTitle;
 @property (strong) MPMediaItemArtwork *nowPlayingArtwork;
@@ -39,7 +39,6 @@
 @property (weak) UIAlertController *captionsMenu;
 @property (assign) BOOL captionsLoaded;
 @property (assign) BOOL ratingBusy;
-@property (assign) BOOL tvCommandPending;
 @property (assign) BOOL streamIsHLS;
 @property (strong) NSURL *streamURL;
 @property (copy) NSString *streamUserAgent;
@@ -253,7 +252,7 @@
     self.airPlayButton.frame = CGRectMake(0, 0, 44, 44);
     self.captionsButton.frame = CGRectMake(44, 0, 44, 44);
     self.qualityButton.frame = CGRectMake(88, 0, 76, 44);
-    self.tvButton.frame = CGRectMake(164, 0, 48, 44);
+    self.castButton.frame = CGRectMake(164, 0, 48, 44);
     if (landscapeTablet) {
         self.table.frame = CGRectMake(playerW, 0, size.width - playerW, size.height);
     } else {
@@ -522,13 +521,12 @@
     [self.qualityButton addTarget:self action:@selector(showPlayerOptions)
                  forControlEvents:UIControlEventTouchUpInside];
     [self.playerOptionsBar addSubview:self.qualityButton];
-    self.tvButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.tvButton setTitle:@"TV" forState:UIControlStateNormal];
-    self.tvButton.tintColor = [UIColor whiteColor];
-    self.tvButton.titleLabel.font = [UIFont boldSystemFontOfSize:14];
-    self.tvButton.accessibilityLabel = @"Enviar a un televisor";
-    [self.tvButton addTarget:self action:@selector(showTV) forControlEvents:UIControlEventTouchUpInside];
-    [self.playerOptionsBar addSubview:self.tvButton];
+    self.castButton = [[GCKUICastButton alloc] initWithFrame:CGRectMake(0, 0, 48, 44)];
+    self.castButton.tintColor = [UIColor whiteColor];
+    self.castButton.accessibilityLabel = @"Enviar a un televisor con Google Cast";
+    self.castButton.triggersDefaultCastDialog = NO;
+    [self.castButton addTarget:self action:@selector(showCast) forControlEvents:UIControlEventTouchUpInside];
+    [self.playerOptionsBar addSubview:self.castButton];
     [self.view addSubview:self.playerOptionsBar];
     [self loadCaptionsForItem:player.currentItem];
     [self.view setNeedsLayout];
@@ -737,97 +735,34 @@
     [self presentViewController:nav animated:YES completion:nil];
 }
 
-- (void)showTVNotice:(NSString *)message {
+- (void)showCastNotice:(NSString *)message {
     if (!self.view.window || self.presentedViewController) return;
-    UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"RetroYT TV"
+    UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"Google Cast"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [notice addAction:[UIAlertAction actionWithTitle:@"Aceptar" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:notice animated:YES completion:nil];
 }
 
-- (void)sendTVAction:(NSString *)action {
-    if (self.tvCommandPending) return;
-    NSMutableDictionary *command = [@{@"action": action} mutableCopy];
-    BOOL sendsVideo = [action isEqualToString:@"load"];
-    if (sendsVideo) {
-        if (!self.streamURL.absoluteString.length) {
-            [self showTVNotice:@"Espera a que el video esté listo para enviarlo."];
-            return;
-        }
-        double position = self.avPlayer ? CMTimeGetSeconds(self.avPlayer.currentTime) : 0;
-        command[@"positionMs"] = @(isfinite(position) && position > 0 ? (long long)(position * 1000) : 0);
-        command[@"url"] = self.streamURL.absoluteString;
-        command[@"hls"] = @(self.streamIsHLS);
+- (void)showCast {
+    if (self.presentedViewController) return;
+    if (!self.streamURL.absoluteString.length) {
+        [self showCastNotice:@"Espera a que el video esté listo para enviarlo."];
+        return;
     }
-    self.tvCommandPending = YES;
+    double position = self.avPlayer ? CMTimeGetSeconds(self.avPlayer.currentTime) : 0;
     __weak typeof(self) weakSelf = self;
-    [[RYTLocalTV sharedTV] sendCommand:command completion:^(NSError *error) {
-        __strong typeof(weakSelf) self = weakSelf;
-        self.tvCommandPending = NO;
-        if (error) [self showTVNotice:error.localizedDescription];
-        else if (sendsVideo) {
-            [self.avPlayer pause];
-            [self showTVNotice:@"Video enviado. La TV está cargando la reproducción."];
-        }
-    }];
-}
-
-- (void)showTVPairingForName:(NSString *)name address:(NSString *)address fingerprint:(NSString *)fingerprint {
-    NSString *instruction = [NSString stringWithFormat:
-        @"Comprueba que la huella coincida con la TV e introduce el código de su pantalla.\n\n%@\n%@",
-        [fingerprint substringToIndex:16], [fingerprint substringFromIndex:16]];
-    UIAlertController *pairing = [UIAlertController alertControllerWithTitle:name
-        message:instruction
-        preferredStyle:UIAlertControllerStyleAlert];
-    [pairing addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = @"Código de la TV";
-        field.keyboardType = UIKeyboardTypeNumberPad;
-        field.secureTextEntry = YES;
-    }];
-    [pairing addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
-    __weak UIAlertController *form = pairing;
-    __weak typeof(self) weakSelf = self;
-    [pairing addAction:[UIAlertAction actionWithTitle:@"Enviar video" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *selection) {
-            if (![[RYTLocalTV sharedTV] pairWithAddress:address fingerprint:fingerprint code:form.textFields.firstObject.text]) {
-                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf showTVNotice:@"El código de la TV debe tener ocho dígitos."]; });
+    [[RYTCastService sharedService] castURL:self.streamURL
+        title:self.playerDisplayTitle channel:self.channel thumbnailURL:self.thumbURL
+        isHLS:self.streamIsHLS startPosition:position
+        completion:^(NSError *error) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (error) {
+                [self showCastNotice:error.localizedDescription];
                 return;
             }
-            [weakSelf sendTVAction:@"load"];
-        }]];
-    [self presentViewController:pairing animated:YES completion:nil];
-}
-
-- (void)showTVPicker {
-    RYTTVPickerViewController *picker = [RYTTVPickerViewController new];
-    __weak typeof(self) weakSelf = self;
-    picker.onSelectTV = ^(NSString *name, NSString *address, NSString *fingerprint) {
-        [weakSelf showTVPairingForName:name address:address fingerprint:fingerprint];
-    };
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
-    nav.modalPresentationStyle = UIModalPresentationFormSheet;
-    nav.navigationBar.barStyle = UIBarStyleBlack;
-    nav.navigationBar.barTintColor = RYTBackground();
-    [self presentViewController:nav animated:YES completion:nil];
-}
-
-- (void)showTV {
-    if (self.tvCommandPending || self.presentedViewController) return;
-    if (![[RYTLocalTV sharedTV] isPaired]) { [self showTVPicker]; return; }
-    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"RetroYT TV"
-        message:nil preferredStyle:UIAlertControllerStyleAlert];
-    NSArray *titles = @[@"Enviar este video", @"Pausar en la TV", @"Continuar en la TV", @"Detener en la TV"];
-    NSArray *actions = @[@"load", @"pause", @"play", @"stop"];
-    __weak typeof(self) weakSelf = self;
-    for (NSUInteger index = 0; index < titles.count; index++) {
-        NSString *command = actions[index];
-        [menu addAction:[UIAlertAction actionWithTitle:titles[index] style:UIAlertActionStyleDefault
-            handler:^(UIAlertAction *selection) { [weakSelf sendTVAction:command]; }]];
-    }
-    [menu addAction:[UIAlertAction actionWithTitle:@"Buscar televisores" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *selection) { [weakSelf showTVPicker]; }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:menu animated:YES completion:nil];
+            [self.avPlayer pause];
+            [self showCastNotice:@"Video enviado al receptor Google Cast de la TV."];
+        }];
 }
 
 - (void)showAccountRequirement:(NSString *)action {
