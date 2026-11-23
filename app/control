@@ -1,6 +1,6 @@
 Package: com.taisen.retroyt
 Name: RetroYT
-Version: 0.3.2
+Version: 0.3.3
 Architecture: iphoneos-arm
 Description: Búsqueda, cola y reproducción de videos en iOS 8
 Maintainer: TaisenDev

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+<title id="title">RetroYT · televisor de tubo</title>
+<path fill="#171715" d="M0 0h256v256H0z"/>
+<path fill="#F3BD69" d="m96 49 32 23 32-23 8 11-24 18h43c19 0 34 15 34 34v59c0 19-15 34-34 34H69c-19 0-34-15-34-34v-59c0-19 15-34 34-34h43L88 60l8-11Zm-13 48c-15 0-27 11-27 25v38c0 14 12 25 27 25h72c15 0 27-11 27-25v-38c0-14-12-25-27-25H83Zm115 23a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0 30a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z" fill-rule="evenodd"/>
+<path fill="#F4F0E6" d="M102 122c0-3 3-5 6-3l35 19c3 2 3 5 0 7l-35 19c-3 2-6 0-6-3v-39Z"/>
+</svg>

@@ -1,13 +1,21 @@
+<img src="docs/media/icon-rounded.svg" width="72" height="72" alt="">
+
 # RetroYT
 
-Cliente nativo de YouTube para iPad mini 1 con iOS 8.4.1 y jailbreak. El inicio muestra la búsqueda y, con una cuenta conectada, las publicaciones de tus suscripciones y el acceso a la última reproducción pendiente. La cola, el historial y la posición se guardan en el iPad.
+Cliente nativo de YouTube para iPad mini 1 con iOS 8 y jailbreak. Busca videos por nombre o enlace y retoma lo que estabas viendo.
 
-- [Funciones, compilación y compatibilidad](app/README.md)
-- [Diseño de las pantallas](DESIGN.md)
-- Google Cast usa el receptor multimedia predeterminado integrado en televisores compatibles; no requiere instalar RetroYT en la TV.
+<img src="docs/media/inicio.png" width="360" alt="Pantalla de búsqueda de RetroYT en iPad">
 
-RetroYT conserva el identificador `com.taisen.retroyt` y la biblioteca local. Código de TaisenDev.
+## Uso
 
-## Releases
+- **Buscar** acepta títulos, canales y enlaces de YouTube. La cola, el historial y la posición se guardan en el iPad.
+- **Ajustes → Cuenta de YouTube** habilita suscripciones y Me gusta mediante la autorización de Google. La búsqueda pública funciona sin iniciar sesión.
+- **Reproducción** reúne subtítulos, calidad, reproducción con la pantalla bloqueada y Google Cast. Cast usa el receptor integrado de la TV cuando el formato y la URL son compatibles.
 
-Consulta el [flujo de preparación y publicación](RELEASING.md) y el [historial de cambios](CHANGELOG.md).
+## Compilar
+
+Con Theos y el SDK iOS 16.5 preparado para ARMv7, ejecuta `bash app/build.sh`. El paquete queda en `app/artifacts/`.
+
+[Cuenta, enlaces y Cast](app/README.md) · [Releases](RELEASING.md) · [Cambios](CHANGELOG.md)
+
+Creado por [TaisenDev](https://github.com/TaisenDev).

@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.3.3
+
+- Nuevo icono de televisor de tubo y README con una captura de la pantalla de búsqueda.
+
 ## v0.3.2
 
 - El botón Cast utiliza Google Cast integrado y el receptor multimedia predeterminado; ya no pide instalar una app en el televisor ni emparejarla manualmente.
