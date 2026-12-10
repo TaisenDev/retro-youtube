@@ -31,17 +31,16 @@ jobs:
           ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Install Theos and iOS SDK
-        uses: beerpiss/theos-action@v1.7.0
+        uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d
         with:
-          theos-sdks: https://github.com/theos/sdks
-          theos-sdks-ref: master-146e41f
+          theos-dir: /home/runner/theos
 
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install --yes rsync unzip
 
       - name: Build and verify armv7 package
         env:
-          THEOS: ${{ github.workspace }}/theos
+          THEOS: /home/runner/theos
         run: |
           bash tools/release.sh prepare
           bash tools/release.sh verify "dist/$RELEASE_TAG"
