@@ -16,6 +16,6 @@ Cliente nativo de YouTube para iPad mini 1 con iOS 8 y jailbreak. Busca videos p
 
 Con Theos y el SDK iOS 16.5 preparado para ARMv7, ejecuta `bash app/build.sh`. El paquete queda en `app/artifacts/`.
 
-[Cuenta, enlaces y Cast](app/README.md) · [Releases](RELEASING.md) · [Cambios](CHANGELOG.md)
+[Cuenta, enlaces y Cast](app/README.md) · [Versiones y cambios](https://github.com/TaisenDev/retro-youtube/releases)
 
 Creado por [TaisenDev](https://github.com/TaisenDev).

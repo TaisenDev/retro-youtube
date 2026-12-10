@@ -28,6 +28,7 @@ jobs:
       - name: Check out release tag
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Install Theos and iOS SDK
@@ -44,12 +45,25 @@ jobs:
         run: |
           bash tools/release.sh prepare
           bash tools/release.sh verify "dist/$RELEASE_TAG"
+      - name: Generate changelog from commits
+        shell: bash
+        run: |
+          git fetch --force --tags origin
+          previous_tag="$(git tag --merged "$RELEASE_TAG" --sort=-version:refname | grep -Fvx "$RELEASE_TAG" | head -n 1 || true)"
+          {
+            printf '## Cambios de %s\n\n' "$RELEASE_TAG"
+            if [[ -n "$previous_tag" ]]; then
+              git log --no-merges --format='- %s (`%h`)' "$previous_tag..$RELEASE_TAG"
+            else
+              git log --no-merges --format='- %s (`%h`)' "$RELEASE_TAG"
+            fi
+          } > "$RUNNER_TEMP/release-notes.md"
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$RELEASE_TAG" "dist/$RELEASE_TAG"/* \
+          gh release create "$RELEASE_TAG" "dist/$RELEASE_TAG"/*.deb \
             --verify-tag \
             --title "RetroYT $RELEASE_TAG" \
-            --generate-notes
+            --notes-file "$RUNNER_TEMP/release-notes.md"
